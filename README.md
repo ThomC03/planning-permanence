@@ -36,6 +36,7 @@ Site 100 % statique, servi tel quel (plusieurs fichiers, aucun build) :
 - **Base existante** : exécuter dans le SQL Editor, dans l'ordre :
   1. `supabase/migrations/20261118000000_policies.sql`
   2. `supabase/migrations/20261201000000_hardening.sql` (idempotent : recrée toutes les policies RLS, **dont les policies DELETE indispensables aux boutons « Supprimer »**, et interdit la création/modification d'un compte `admin`)
+  3. `supabase/migrations/20261202000000_dispos_defaults.sql` (remet les valeurs par défaut sur `dispos.creneau` / `dispo` / `commentaire`, au cas où la base aurait été créée sans)
 
 ⚠️ Sans policy DELETE, un `DELETE` est silencieusement ignoré par RLS (0 ligne supprimée, aucune erreur) : c'est le symptôme « le compte supprimé réapparaît ». L'app détecte désormais ce cas (`.delete().select()` + contrôle du nombre de lignes) et affiche un message explicite.
 
