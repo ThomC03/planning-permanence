@@ -1,23 +1,17 @@
-// Test local du solveur (extraction des fonctions pures de index.html)
+// Test local du solveur (extraction des fonctions pures de app.js)
 "use strict";
 const fs = require("fs");
-const html = fs.readFileSync(__dirname + "/../index.html", "utf8");
-const script = html.match(/<script>\n"use strict";([\s\S]*?)<\/script>/)[1];
+const src = fs.readFileSync(__dirname + "/../app.js", "utf8");
 
-// Extraire uniquement les fonctions nécessaires au solveur
-const needed = [
-  /const ADMIN_ID[\s\S]*?;/,
-  /function iso\(d\)[\s\S]*?\n}/,
-  /function daysOfMonth\(ym\)[\s\S]*?\n}/,
-  /function solve\(ym, maxAlt\)[\s\S]*?\n}\n\nfunction generate/,
-];
-let code = "";
-for (const re of needed) {
-  const m = script.match(re);
+function extract(re) {
+  const m = src.match(re);
   if (!m) { console.error("Extraction échouée pour", re); process.exit(1); }
-  code += m[0].replace(/\n\nfunction generate$/, "\n") + "\n";
+  return m[0];
 }
-code = code.replace(/^const ADMIN_ID.*$/m, "");
+const code =
+  extract(/function iso\(d\)[\s\S]*?\n}/) + "\n" +
+  extract(/function daysOfMonth\(ym\)[\s\S]*?\n}/) + "\n" +
+  extract(/function solve\(ym, maxAlt\)[\s\S]*?\n}\n/);
 
 const cache = { users: [], dispos: [], besoins: {} };
 const state = { mois: "2025-11" };
@@ -28,6 +22,7 @@ function daysOfMonth(ym) {
   while (d.getFullYear() === y && d.getMonth() === m - 1) { days.push(new Date(d)); d = new Date(y, m - 1, d.getDate() + 1); }
   return days;
 }
+const hasDispo = (pid, date) => cache.dispos.some(d => d.permanent_id === pid && d.date === date);
 
 // Scénario : 3 permanents, novembre 2025 (30 jours, 1er = samedi)
 // Besoins : tout à 1, sauf 4 et 12 à 2 personnes, 5 fermé.
@@ -35,7 +30,6 @@ const ym = "2025-11";
 const nbDays = 30;
 for (let d = 1; d <= nbDays; d++) {
   const key = ym + "-" + String(d).padStart(2, "0");
-  const weekday = new Date(2025, 10, d).getDay();
   if (d === 5) cache.besoins[key] = 0;
   else if (d === 4 || d === 12) cache.besoins[key] = 2;
   else cache.besoins[key] = 1;
@@ -53,10 +47,10 @@ for (let d = 1; d <= nbDays; d++) {
   if (d >= 3 && d <= 14) cache.dispos.push({ permanent_id: "u3", date: key });
 }
 
-const solve = new Function("cache", "state", "iso", "daysOfMonth", "ADMIN_ID", code + "\nreturn solve;")(
+const solve = new Function("cache", "state", "iso", "daysOfMonth", "ADMIN_ID", "hasDispo", code + "\nreturn solve;")(
   cache, state,
   d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"),
-  daysOfMonth, "__admin__"
+  daysOfMonth, "__admin__", hasDispo
 );
 
 const res = solve(ym, 3);
