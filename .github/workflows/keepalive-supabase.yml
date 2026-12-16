@@ -1,0 +1,26 @@
+name: keepalive-supabase
+
+# Ping hebdomadaire de la base Supabase : quelques requêtes par semaine empêchent
+# la mise en pause automatique du projet gratuit (pause après ~1 semaine d'inactivité).
+# La clé anon est publique par conception et déjà présente dans config.js (dépôt public).
+on:
+  schedule:
+    - cron: "0 8 * * 1" # chaque lundi à 08:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ping Supabase (anti-pause)
+        run: |
+          URL=$(grep -oP 'const SUPABASE_URL = "\K[^"]+' config.js)
+          KEY=$(grep -oP 'const SUPABASE_ANON_KEY = "\K[^"]+' config.js)
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+            "$URL/rest/v1/besoins?select=date&limit=1")
+          echo "Ping Supabase → HTTP $code"
+          test "$code" = "200"
