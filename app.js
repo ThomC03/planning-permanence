@@ -488,7 +488,7 @@ async function toggleDispo(person, date) {
       dispoSet.delete(person.id + "|" + date);
     } else {
       if (sb) {
-        const res = await sb.from("dispos").insert({ permanent_id: person.id, date });
+        const res = await sb.from("dispos").insert({ permanent_id: person.id, date, creneau: "Journée", dispo: true, commentaire: "" });
         if (res.error) throw new Error(res.error.message);
       }
       const row = { id: uid(), permanent_id: person.id, date };
