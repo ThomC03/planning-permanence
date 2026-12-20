@@ -53,6 +53,7 @@
     <button data-tab="boutique" id="tabBoutique">Boutique</button>
     <button data-tab="dispos" id="tabDispos" class="active">Disponibilités</button>
     <button data-tab="contraintes" id="tabContraintes">Contraintes</button>
+    <button data-tab="suivi" id="tabSuivi" style="display:none">Suivi</button>
     <button data-tab="resultat" id="tabResultat">Résultat</button>
     <button data-tab="planning" id="tabPlanning">Planning</button>
   </nav>
@@ -75,6 +76,10 @@
     <div class="panel" id="panel-contraintes">
       <p class="legend">Règles du générateur et comptes.</p>
       <div id="listeContraintes"></div>
+    </div>
+    <div class="panel" id="panel-suivi">
+      <p class="legend">Jours (week-ends) par permanent et par mois — d'après les plannings enregistrés.</p>
+      <div id="zoneSuivi"></div>
     </div>
     <div class="panel" id="panel-resultat">
       <div id="alertesRes"></div>
