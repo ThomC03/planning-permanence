@@ -846,13 +846,45 @@ function solve(ym, maxAlt) {
     return e;
   });
   const mandCount = pi => oblKeys.reduce((s, k) => s + (obl[k].includes(personnes[pi].id) ? 1 : 0), 0);
+  const mandDayIdx = pi => oblKeys.filter(k => obl[k].includes(personnes[pi].id)).map(k => days.findIndex(d => iso(d) === k));
   for (let pi = 0; pi < P; pi++) {
     if (!elig[pi].length && !mandCount(pi)) return { err: personnes[pi].nom + " n'a aucun jour disponible compatible avec ses contraintes." };
+    if (personnes[pi].min_we) {
+      const hasWe = elig[pi].some(i => days[i].getDay() >= 6) || mandDayIdx(pi).some(i => i >= 0 && days[i].getDay() >= 6);
+      if (!hasWe) return { err: personnes[pi].nom + " doit faire au moins 1 week-end mais n'a aucun week-end disponible." };
+    }
+    if (personnes[pi].paired) {
+      const e = new Set(elig[pi]);
+      const anchored = new Set(mandDayIdx(pi).filter(i => i >= 0));
+      let okPair = false;
+      for (const i of elig[pi]) if (e.has(i - 1) || e.has(i + 1) || anchored.has(i - 1) || anchored.has(i + 1)) { okPair = true; break; }
+      if (!okPair && !anchored.size) return { err: personnes[pi].nom + " a la contrainte « 2 jours consécutifs » mais aucune paire de jours consécutifs disponible (ni jour obligatoire voisin)." };
+    }
   }
-  const openSet = new Set(open);
   for (const i of open) {
     if (elig.filter(e => e.includes(i)).length < need(i))
       return { err: "Pas assez de permanents disponibles le " + days[i].toLocaleDateString("fr-FR") + "." };
+  }
+
+  // Optimisations : jours les plus rares d'abord + sommes suffixes pour le pruning
+  const eligSet = elig.map(e => new Set(e));
+  const candCount = i => eligSet.reduce((s, e) => s + (e.has(i) ? 1 : 0), 0);
+  open.sort((a, b) => candCount(a) - candCount(b));
+  const K = open.length;
+  const suffNeed = new Array(K + 1).fill(0);
+  for (let k = K - 1; k >= 0; k--) suffNeed[k] = suffNeed[k + 1] + need(open[k]);
+  const suffElig = personnes.map(() => new Array(K + 1).fill(0));
+  const suffWe = personnes.map(() => new Array(K + 1).fill(0));
+  const mandSets = personnes.map((_, pi) => new Set(mandDayIdx(pi).filter(i => i >= 0)));
+  const suffPair = personnes.map(() => new Array(K + 1).fill(0));
+  for (let p = 0; p < P; p++) {
+    for (let k = K - 1; k >= 0; k--) {
+      const i = open[k], inc = eligSet[p].has(i) ? 1 : 0;
+      suffElig[p][k] = suffElig[p][k + 1] + inc;
+      suffWe[p][k] = suffWe[p][k + 1] + (inc && days[i].getDay() >= 6 ? 1 : 0);
+      const pair = eligSet[p].has(i) && (eligSet[p].has(i - 1) || eligSet[p].has(i + 1) || mandSets[p].has(i - 1) || mandSets[p].has(i + 1)) ? 1 : 0;
+      suffPair[p][k] = suffPair[p][k + 1] + pair;
+    }
   }
 
   let totalSlots = 0;
@@ -874,6 +906,19 @@ function solve(ym, maxAlt) {
   const assign = {};
   const solutions = [];
   let cap = 0;
+  const anchored = new Array(P).fill(false);
+  function recomputeAnchored(p) {
+    const nom = personnes[p].nom;
+    for (let i = 0; i < n; i++) {
+      const a = assign[iso(days[i])];
+      if (a && a.includes(nom)) {
+        const l = i > 0 && assign[iso(days[i - 1])] && assign[iso(days[i - 1])].includes(nom);
+        const r = i < n - 1 && assign[iso(days[i + 1])] && assign[iso(days[i + 1])].includes(nom);
+        if (l || r) { anchored[p] = true; return; }
+      }
+    }
+    anchored[p] = false;
+  }
   function applyMandatory() {
     load.fill(0); weLoad.fill(0);
     for (const k of Object.keys(assign)) assign[k] = undefined;
@@ -882,6 +927,7 @@ function solve(ym, maxAlt) {
       assign[key] = obl[key].map(pid => personnes[pIndex[pid]].nom);
       for (const pid of obl[key]) { const pi = pIndex[pid]; load[pi]++; if (d.getDay() >= 6) weLoad[pi]++; }
     }
+    for (let p = 0; p < P; p++) if (personnes[p].paired) recomputeAnchored(p);
   }
 
   function combos(arr, k, start, cur, out) {
@@ -903,8 +949,20 @@ function solve(ym, maxAlt) {
     }
     return true;
   }
+  let nodeBudget = 0, aborted = false;
   function rec(k) {
     if (solutions.length >= maxAlt) return;
+    if (++nodeBudget > 1000000) { aborted = true; return; }
+    let capSum = 0;
+    for (let p = 0; p < P; p++) {
+      const fe = suffElig[p][k];
+      capSum += Math.min(cap - load[p], fe);
+      if (load[p] === 0 && fe === 0) return;
+      if (personnes[p].days_quota > 0 && load[p] + fe < personnes[p].days_quota) return;
+      if (personnes[p].min_we && weLoad[p] + suffWe[p][k] < 1) return;
+      if (personnes[p].paired && load[p] > 0 && !anchored[p] && suffPair[p][k] === 0) return;
+    }
+    if (capSum < suffNeed[k]) return;
     if (k === open.length) {
       for (let p = 0; p < P; p++) {
         if (load[p] < 1) return;
@@ -931,24 +989,24 @@ function solve(ym, maxAlt) {
       if (c.some(p => personnes[p].days_quota > 0 && load[p] + 1 > personnes[p].days_quota)) continue;
       for (const p of c) { load[p]++; if (d.getDay() >= 6) weLoad[p]++; }
       assign[iso(d)] = c.map(p => personnes[p].nom);
-      let ok = true;
-      for (let p = 0; p < P; p++) {
-        if (load[p] > 0) continue;
-        if (!elig[p].some(x => openSet.has(x) && open.indexOf(x) > k)) { ok = false; break; }
-      }
-      if (ok) rec(k + 1);
+      for (const p of c) if (personnes[p].paired) recomputeAnchored(p);
+      rec(k + 1);
       for (const p of c) { load[p]--; if (d.getDay() >= 6) weLoad[p]--; }
       assign[iso(d)] = undefined;
+      for (const p of c) if (personnes[p].paired) recomputeAnchored(p);
     }
   }
   const baseCap = Math.ceil(totalSlots / P);
   for (let slack = 0; slack <= 3; slack++) {
     cap = baseCap + slack;
+    nodeBudget = 0; aborted = false;
     applyMandatory();
     rec(0);
     if (solutions.length) break;
   }
-  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
+  if (!solutions.length) return { err: aborted
+    ? "Recherche trop volumineuse sans trouver de solution : essayez d'augmenter le nombre d'alternatives demandé, d'ajouter des disponibilités ou d'assouplir les contraintes (quotas, jours obligatoires, week-ends…)."
+    : "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
   return { solutions, personnes };
 }
