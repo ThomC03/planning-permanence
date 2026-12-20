@@ -805,7 +805,7 @@ async function updateCompte(p, fields) {
 }
 
 // ====== Solveur ======
-function solve(ym, maxAlt, deadline) {
+function solve(ym, maxAlt) {
   const days = daysOfMonth(ym);
   const n = days.length;
   const besoin = k => cache.besoins[k] === undefined ? 1 : cache.besoins[k];
@@ -874,7 +874,6 @@ function solve(ym, maxAlt, deadline) {
   const assign = {};
   const solutions = [];
   let cap = 0;
-  let timeUp = false;
   function applyMandatory() {
     load.fill(0); weLoad.fill(0);
     for (const k of Object.keys(assign)) assign[k] = undefined;
@@ -906,7 +905,6 @@ function solve(ym, maxAlt, deadline) {
   }
   function rec(k) {
     if (solutions.length >= maxAlt) return;
-    if (deadline && Date.now() > deadline) { timeUp = true; return; }
     if (k === open.length) {
       for (let p = 0; p < P; p++) {
         if (load[p] < 1) return;
@@ -948,11 +946,11 @@ function solve(ym, maxAlt, deadline) {
     cap = baseCap + slack;
     applyMandatory();
     rec(0);
-    if (solutions.length || timeUp) break;
+    if (solutions.length) break;
   }
-  if (!solutions.length) return { err: timeUp ? "Génération interrompue : délai dépassé avant de trouver une solution. Assouplissez les contraintes ou ajoutez des disponibilités." : "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
+  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
-  return { solutions, personnes, partial: timeUp };
+  return { solutions, personnes };
 }
 
 function makeSolverWorker() {
@@ -965,7 +963,7 @@ function makeSolverWorker() {
     ${solve.toString()}
     onmessage = e => {
       cache = e.data.cache;
-      postMessage(solve(e.data.ym, e.data.maxAlt, e.data.deadline));
+      postMessage(solve(e.data.ym, e.data.maxAlt));
     };
   `;
   return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
@@ -974,9 +972,8 @@ function runSolver(payload) {
   return new Promise((resolve, reject) => {
     let w;
     try { w = makeSolverWorker(); } catch (e) { return reject(e); }
-    const to = setTimeout(() => { w.terminate(); reject(new Error("timeout")); }, 20000);
-    w.onmessage = e => { clearTimeout(to); w.terminate(); resolve(e.data); };
-    w.onerror = e => { clearTimeout(to); w.terminate(); reject(new Error(e.message || "worker")); };
+    w.onmessage = e => { w.terminate(); resolve(e.data); };
+    w.onerror = e => { w.terminate(); reject(new Error(e.message || "worker")); };
     w.postMessage(payload);
   });
 }
@@ -989,15 +986,15 @@ async function generate() {
   await new Promise(r => setTimeout(r, 30));
   let res;
   try {
+    const maxAlt = Math.max(2, parseInt(document.getElementById("nbAlt").value, 10) || 3);
     const payload = {
       cache: { users: cache.users, dispos: cache.dispos, blocages: cache.blocages, besoins: cache.besoins },
-      ym: state.mois, maxAlt: parseInt(document.getElementById("nbAlt").value, 10) || 3,
-      deadline: Date.now() + 10000
+      ym: state.mois, maxAlt
     };
     try {
       res = await runSolver(payload);
     } catch (we) {
-      res = solve(state.mois, payload.maxAlt, Date.now() + 10000);
+      res = solve(state.mois, maxAlt);
     }
   } finally {
     hideOverlay();
@@ -1012,7 +1009,7 @@ async function generate() {
   }
   lastRes = { ...res, alt: 0, mois: state.mois };
   const nbFermes = daysOfMonth(state.mois).filter(d => (cache.besoins[iso(d)] === undefined ? 1 : cache.besoins[iso(d)]) === 0).length;
-  let html = `<div class="msg ok">${res.solutions.length} solution(s), de la plus équitable à la moins.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s).` : "") + (res.partial ? ` ⚠️ génération interrompue (délai dépassé), meilleures solutions trouvées.` : "") + `</div>`;
+  let html = `<div class="msg ok">${res.solutions.length} solution(s), de la plus équitable à la moins.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s).` : "") + `</div>`;
   html += `<div class="alt-btns">` + res.solutions.map((s, i) =>
     `<button data-alt="${i}" class="${i === 0 ? "active" : ""}">Solution ${i + 1}</button>`).join("") + `</div>`;
   html += `<div class="cal" id="calRes"></div><table id="tabStats"></table>`;

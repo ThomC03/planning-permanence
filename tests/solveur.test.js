@@ -11,7 +11,7 @@ function extract(re) {
 const code =
   extract(/function iso\(d\)[\s\S]*?\n}/) + "\n" +
   extract(/function daysOfMonth\(ym\)[\s\S]*?\n}/) + "\n" +
-  extract(/function solve\(ym, maxAlt, deadline\)[\s\S]*?\n}\n/);
+  extract(/function solve\(ym, maxAlt\)[\s\S]*?\n}\n/);
 
 const cache = { users: [], dispos: [], besoins: {} };
 const state = { mois: "2025-11" };
@@ -162,7 +162,10 @@ console.log("✔ Obligatoire sur jour fermé → erreur claire OK :", res7.err);
 cache.besoins[ym + "-10"] = 1;
 cache.blocages = [];
 
-// Test : budget temps dépassé (deadline dans le passé) → erreur explicite, sans bloquer
-const res8 = solve(ym, 3, Date.now() - 1);
-if (!res8.err || !/délai/i.test(res8.err)) { console.error("Devrait échouer avec un message 'délai' :", res8.err || res8.solutions.length); process.exit(1); }
-console.log("✔ Budget temps (deadline) → arrêt propre OK :", res8.err);
+// Test : le solveur va au bout et renvoie jusqu'à maxAlt solutions distinctes
+const res8 = solve(ym, 5);
+if (res8.err) { console.error("ERREUR:", res8.err); process.exit(1); }
+if (res8.solutions.length < 2) { console.error("Au moins 2 solutions attendues, obtenu:", res8.solutions.length); process.exit(1); }
+const distinct = new Set(res8.solutions.map(s => JSON.stringify(s.assign)));
+if (distinct.size !== res8.solutions.length) { console.error("Solutions en double"); process.exit(1); }
+console.log("✔ Recherche complète OK —", res8.solutions.length, "solutions distinctes renvoyées (maxAlt=5)");
