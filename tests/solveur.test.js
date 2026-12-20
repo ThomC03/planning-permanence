@@ -143,10 +143,21 @@ if (!res5.err) { console.error("Devrait échouer (quotas impossibles)"); process
 console.log("✔ Quota impossible détecté OK :", res5.err);
 u1.days_quota = 0; u2.days_quota = 0; u3.days_quota = 0;
 
-// Test : jour bloqué pour un permanent → il n'est jamais proposé ce jour-là
+// Test : jour OBLIGATOIRE pour un permanent → il y est impérativement assigné
 cache.blocages = [{ permanent_id: "u3", date: ym + "-10" }];
 const res6 = solve(ym, 3);
-if (res6.err) { console.error("ERREUR solve avec blocages:", res6.err); process.exit(1); }
-const toutes = res6.solutions.flatMap(s => Object.entries(s.assign).filter(([, n]) => n.includes("Chloe")).map(([d]) => d));
-if (toutes.includes(ym + "-10")) { console.error("Chloe assignée sur son jour bloqué:", ym + "-10"); process.exit(1); }
-console.log("✔ Jours bloqués respectés OK — Chloe jamais assignée le", ym + "-10");
+if (res6.err) { console.error("ERREUR solve avec obligatoire:", res6.err); process.exit(1); }
+for (const s of res6.solutions) {
+  if (!s.assign[ym + "-10"] || !s.assign[ym + "-10"].includes("Chloe")) {
+    console.error("Chloe non assignée à son jour obligatoire:", ym + "-10", s.assign[ym + "-10"]); process.exit(1);
+  }
+}
+console.log("✔ Jour obligatoire respecté OK — Chloe assignée le", ym + "-10 dans toutes les solutions");
+
+// Test : jour obligatoire sur un jour fermé → erreur explicite
+cache.besoins[ym + "-10"] = 0;
+const res7 = solve(ym, 3);
+if (!res7.err || !/ferm/i.test(res7.err)) { console.error("Devrait échouer (obligatoire sur jour fermé) :", res7.err || res7.solutions.length); process.exit(1); }
+console.log("✔ Obligatoire sur jour fermé → erreur claire OK :", res7.err);
+cache.besoins[ym + "-10"] = 1;
+cache.blocages = [];

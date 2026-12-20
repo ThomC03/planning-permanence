@@ -10,6 +10,7 @@ const ADMIN_NOM = "admin";
 const ADMIN_SALT = "planning-permanence-admin";
 const ADMIN_HASH = "bd6e8b2c58f3a9344cd65ee2f337b9358eb9707ee5c0a060785422c829460d06";
 const ADMIN_ID = "__admin__";
+const ADMIN_PROFILE_ID = "00000000-0000-0000-0000-000000000001";
 
 const sb = (typeof SUPABASE_URL !== "undefined" && SUPABASE_URL && typeof SUPABASE_ANON_KEY !== "undefined" && SUPABASE_ANON_KEY)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
@@ -20,7 +21,7 @@ const LS_SESSION = "planning_permanence_session";
 const DOW = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
 let currentUser = null;
-let cache = { users: [], dispos: [], blocages: [], besoins: {}, plannings: {}, planningDates: {}, verrous: [] };
+let cache = { users: [], dispos: [], blocages: [], commentaires: {}, besoins: {}, plannings: {}, planningDates: {}, verrous: [] };
 let dispoSet = new Set();
 let blocageSet = new Set();
 let state = { mois: new Date().toISOString().slice(0, 7), dispoTab: 0, planningMois: null, dispoEdit: false, dispoBlock: false, planningEdit: false, planningDraft: null };
@@ -84,6 +85,9 @@ function rebuildBlocageSet() {
 }
 function hasDispo(pid, date) { return dispoSet.has(pid + "|" + date); }
 function hasBlocked(pid, date) { return blocageSet.has(pid + "|" + date); }
+function isAdminProfile(p) { return p && p.id === ADMIN_PROFILE_ID; }
+function permanentsList() { return cache.users.filter(u => u.id !== ADMIN_ID && !isAdminProfile(u)); }
+function comOf(pid, mois) { return cache.commentaires[pid + "|" + mois] || ""; }
 
 // ====== Stockage ======
 function loadLocal() {
@@ -91,6 +95,9 @@ function loadLocal() {
     const s = JSON.parse(localStorage.getItem(LS_DATA));
     if (s) {
       cache.users = s.users || []; cache.dispos = s.dispos || []; cache.blocages = s.blocages || [];
+      cache.commentaires = s.commentaires || {};
+      if (!cache.users.some(u => u.id === ADMIN_PROFILE_ID))
+        cache.users.push({ id: ADMIN_PROFILE_ID, nom: "admin", admin: false, no_we: false, only_we: false, min_we: false, paired: false, max_days: 0, days_quota: 0, commentaire: "" });
       cache.besoins = s.besoins || {}; cache.plannings = s.plannings || {};
       cache.planningDates = s.planningDates || {};
       cache.verrous = s.verrous || [];
@@ -105,19 +112,22 @@ async function loadAll() {
   spin.style.display = "";
   try {
     if (sb) {
-      const [u, d, bl, b, p, v] = await Promise.all([
+      const [u, d, bl, c, b, p, v] = await Promise.all([
         sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire"),
         sb.from("dispos").select("id, permanent_id, date"),
         sb.from("blocages").select("permanent_id, date"),
+        sb.from("commentaires").select("permanent_id, mois, texte"),
         sb.from("besoins").select("date, valeur"),
         sb.from("plannings").select("mois, contenu, updated_at"),
         sb.from("verrous").select("permanent_id, mois")
       ]);
-      const err = u.error || d.error || bl.error || b.error || p.error || v.error;
+      const err = u.error || d.error || bl.error || c.error || b.error || p.error || v.error;
       if (err) { toast("Erreur de lecture : " + err.message, true); return; }
       cache.users = u.data;
       cache.dispos = d.data;
       cache.blocages = bl.data;
+      cache.commentaires = {};
+      for (const r of c.data) cache.commentaires[r.permanent_id + "|" + r.mois] = r.texte;
       cache.besoins = {};
       for (const r of b.data) cache.besoins[r.date] = r.valeur;
       cache.plannings = {};
@@ -237,6 +247,7 @@ function enterApp() {
   document.getElementById("zoneAdmin").style.display = adm ? "" : "none";
   document.getElementById("tabBoutique").style.display = adm ? "" : "none";
   document.getElementById("tabContraintes").style.display = adm ? "" : "none";
+  document.getElementById("tabSuivi").style.display = adm ? "" : "none";
   document.getElementById("tabResultat").style.display = adm ? "" : "none";
   document.getElementById("tabPlanning").style.display = "";
   document.getElementById("btnRegen").style.display = adm ? "" : "none";
@@ -259,6 +270,7 @@ function renderAll() {
   if (adm) {
     renderCal(document.getElementById("calBoutique"), days, "boutique");
     renderContraintes();
+    renderSuivi();
     renderAlertes(document.getElementById("alertesBoutique"), state.mois);
     renderAlertes(document.getElementById("alertesRes"), state.mois);
   }
@@ -266,7 +278,8 @@ function renderAll() {
   renderPlanningTab();
 }
 function renderDispoPanel(adm, days) {
-  const list = adm ? cache.users.filter(u => u.id !== ADMIN_ID) : [currentUser];
+  const prof = cache.users.find(u => u.id === ADMIN_PROFILE_ID);
+  const list = adm ? [(prof || { id: ADMIN_PROFILE_ID, nom: "Moi (admin)" }), ...permanentsList()] : [currentUser];
   const tabs = document.getElementById("dispoTabs");
   tabs.innerHTML = "";
   if (adm) {
@@ -277,7 +290,7 @@ function renderDispoPanel(adm, days) {
   }
   list.forEach((p, i) => {
     const b = document.createElement("button");
-    b.textContent = p.nom;
+    b.textContent = isAdminProfile(p) ? "Moi (admin)" : p.nom;
     if (i === state.dispoTab) b.classList.add("active");
     b.onclick = () => { state.dispoTab = i; state.dispoEdit = false; renderAll(); };
     tabs.appendChild(b);
@@ -316,7 +329,7 @@ function renderDispoPanel(adm, days) {
       verrouZone.appendChild(bEdit);
       const bBlock = document.createElement("button");
       bBlock.className = "secondaire";
-      bBlock.textContent = state.dispoBlock ? "🔒 Quitter le mode blocage" : "🚫 Bloquer des jours de " + who.nom;
+      bBlock.textContent = state.dispoBlock ? "🔒 Quitter le mode obligatoire" : "⭐ Jours obligatoires de " + who.nom;
       bBlock.onclick = () => {
         state.dispoBlock = !state.dispoBlock;
         state.dispoEdit = false;
@@ -325,7 +338,7 @@ function renderDispoPanel(adm, days) {
       verrouZone.appendChild(bBlock);
       const h = document.createElement("span");
       h.className = "legend";
-      h.textContent = state.dispoBlock ? "Mode blocage : clic = bloquer / débloquer."
+      h.textContent = state.dispoBlock ? "Mode obligatoire : clic = rendre le jour obligatoire / normal."
         : state.dispoEdit ? "Mode édition : clic = modifier les dispos." : "";
       verrouZone.appendChild(h);
       const joursDispo = days.filter(d => hasDispo(who.id, iso(d)));
@@ -333,13 +346,13 @@ function renderDispoPanel(adm, days) {
       const nbBloques = days.filter(d => hasBlocked(who.id, iso(d))).length;
       const cpt = document.createElement("span");
       cpt.className = "compteur";
-      cpt.textContent = "✔ " + joursDispo.length + " jour(s) dispo (dont " + weDispo + " week-end" + (weDispo > 1 ? "s" : "") + ")" + (nbBloques ? " · 🚫 " + nbBloques + " bloqué(s)" : "");
+      cpt.textContent = "✔ " + joursDispo.length + " dispo (dont " + weDispo + " we)" + (nbBloques ? " · ⭐ " + nbBloques + " obligatoire(s)" : "");
       verrouZone.appendChild(cpt);
     }
     renderCal(document.getElementById("calDispo"), days, "dispo", who, adm ? (!state.dispoEdit && !state.dispoBlock) : locked);
     document.getElementById("zoneCom").style.display = "";
     const txt = document.getElementById("txtCom");
-    if (document.activeElement !== txt) txt.value = who.commentaire || "";
+    if (document.activeElement !== txt) txt.value = comOf(who.id, state.mois);
     txt.readOnly = adm;
   } else {
     document.getElementById("calDispo").innerHTML = "<p class='legend'>Aucun permanent inscrit pour le moment.</p>";
@@ -376,7 +389,7 @@ async function setLock(personId, mois, locked) {
   finally { busy = false; }
 }
 async function setLockAll(mois, locked) {
-  const users = cache.users.filter(u => u.id !== ADMIN_ID);
+  const users = permanentsList();
   if (!users.length) return;
   if (!confirm((locked ? "Verrouiller" : "Déverrouiller") + " les disponibilités de " + users.length + " permanent(s) pour " + moisLabel(mois) + " ?")) return;
   if (busy) return;
@@ -396,6 +409,33 @@ async function setLockAll(mois, locked) {
     else cache.verrous = cache.verrous.filter(v => v.mois !== mois);
     if (!sb) saveLocal();
     renderAll();
+  } catch (e) { toast("Erreur : " + e.message, true); }
+  finally { busy = false; }
+}
+
+async function resetMonth(ym) {
+  if (!confirm("Réinitialiser " + moisLabel(ym) + " ?\n\nSupprime pour ce mois : disponibilités, jours obligatoires, verrous et commentaires.\nComptes et planning publié sont conservés.")) return;
+  if (busy) return;
+  busy = true;
+  try {
+    const next = shiftMonth(ym, 1) + "-01";
+    if (sb) {
+      const r1 = await sb.from("dispos").delete().gte("date", ym + "-01").lt("date", next);
+      const r2 = await sb.from("blocages").delete().gte("date", ym + "-01").lt("date", next);
+      const r3 = await sb.from("verrous").delete().eq("mois", ym);
+      const r4 = await sb.from("commentaires").delete().eq("mois", ym);
+      const err = r1.error || r2.error || r3.error || r4.error;
+      if (err) throw new Error(err.message);
+    }
+    cache.dispos = cache.dispos.filter(d => d.date.slice(0, 7) !== ym);
+    cache.blocages = cache.blocages.filter(b => b.date.slice(0, 7) !== ym);
+    cache.verrous = cache.verrous.filter(v => v.mois !== ym);
+    for (const k of Object.keys(cache.commentaires)) if (k.endsWith("|" + ym)) delete cache.commentaires[k];
+    rebuildDispoSet();
+    rebuildBlocageSet();
+    if (!sb) saveLocal();
+    renderAll();
+    toast("Mois " + moisLabel(ym) + " réinitialisé ✔ (comptes conservés)");
   } catch (e) { toast("Erreur : " + e.message, true); }
   finally { busy = false; }
 }
@@ -441,8 +481,8 @@ function renderCal(container, days, mode, person, locked) {
       const blocked = hasBlocked(person.id, key);
       const dispo = hasDispo(person.id, key);
       const badge = document.createElement("span"); badge.className = "badge";
-      badge.textContent = blocked ? "Bloqué" : dispo ? "Dispo" : "Indispo";
-      if (blocked) cell.classList.add("bloque");
+      badge.textContent = blocked ? "Oblig." : dispo ? "Dispo" : "Indispo";
+      if (blocked) cell.classList.add("oblig");
       else if (dispo) cell.classList.add("dispo-on");
       else cell.classList.add("dispo-off");
       cell.appendChild(badge);
@@ -490,8 +530,8 @@ function renderPlanningCal(container, days, assign, onCellClick) {
 
 // ====== Édition manuelle & statistiques ======
 function eligibleFor(p, key, d) {
+  if (hasBlocked(p.id, key)) return true;
   if (!hasDispo(p.id, key)) return false;
-  if (hasBlocked(p.id, key)) return false;
   const we = d.getDay() >= 6;
   if (p.no_we && we) return false;
   if (p.only_we && !we) return false;
@@ -516,7 +556,7 @@ function renderStatsTable(el, personnes, stats) {
 }
 function computeAlertes(ym) {
   const days = daysOfMonth(ym);
-  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+  const personnes = permanentsList();
   const alertes = [];
   for (const d of days) {
     const key = iso(d);
@@ -647,11 +687,12 @@ function renderContraintes() {
   barre.className = "barre";
   barre.innerHTML = `<button class="secondaire" id="btnLockAll">🔒 Tout verrouiller (${esc(moisLabel(state.mois))})</button>
     <button class="secondaire" id="btnUnlockAll">🔓 Tout déverrouiller (${esc(moisLabel(state.mois))})</button>
-    <span class="legend">${cache.users.filter(u => isLocked(u.id, state.mois)).length}/${cache.users.length} verrouillé(s).</span>`;
+    <button class="secondaire warn" id="btnResetMois">🧹 Réinitialiser ${esc(moisLabel(state.mois))}</button>
+    <span class="legend">${permanentsList().filter(u => isLocked(u.id, state.mois)).length}/${permanentsList().length} verrouillé(s).</span>`;
   lc.appendChild(barre);
   const grid = document.createElement("div");
   grid.className = "cartes";
-  cache.users.forEach((p, i) => {
+  permanentsList().forEach((p, i) => {
     const card = document.createElement("div"); card.className = "carte";
     card.innerHTML = `<div class="carte-titre"><span>${esc(p.nom)}</span>
       <span class="legend">${isLocked(p.id, state.mois) ? "🔒" : "🔓"}</span></div>
@@ -669,10 +710,11 @@ function renderContraintes() {
         <button class="secondaire" data-lock="${i}">${isLocked(p.id, state.mois) ? "🔓" : "🔒"}</button>
         <button class="secondaire warn" data-del="${i}">🗑</button>
       </div>`;
-    if (p.commentaire) {
+    const com = comOf(p.id, state.mois);
+    if (com) {
       const c = document.createElement("div");
       c.className = "com";
-      c.textContent = "💬 " + p.commentaire;
+      c.textContent = "💬 " + com;
       card.appendChild(c);
     }
     grid.appendChild(card);
@@ -740,6 +782,7 @@ function renderContraintes() {
   });
   lc.querySelector("#btnLockAll").onclick = () => setLockAll(state.mois, true);
   lc.querySelector("#btnUnlockAll").onclick = () => setLockAll(state.mois, false);
+  lc.querySelector("#btnResetMois").onclick = () => resetMonth(state.mois);
 }
 async function saveContrainte(p, key, val) {
   await updateCompte(p, { [key]: val });
@@ -761,24 +804,39 @@ async function updateCompte(p, fields) {
 
 // ====== Solveur ======
 function solve(ym, maxAlt) {
+  const APID = "00000000-0000-0000-0000-000000000001";
   const days = daysOfMonth(ym);
   const n = days.length;
   const besoin = k => cache.besoins[k] === undefined ? 1 : cache.besoins[k];
-  const open = [];
-  for (let i = 0; i < n; i++) if (besoin(iso(days[i])) !== 0) open.push(i);
-  const need = i => besoin(iso(days[i]));
-  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+  const personnes = cache.users.filter(p => p.id !== ADMIN_ID && p.id !== APID);
   const P = personnes.length;
   if (!P) return { err: "Ajoutez au moins un permanent." };
-  if (!open.length) return { err: "Tous les jours de " + ym + " sont marqués fermés : aucune permanence à planifier." };
+  const pIndex = {}; personnes.forEach((p, i) => pIndex[p.id] = i);
+  const obl = {};
+  for (const b of (cache.blocages || [])) {
+    if (b.date.slice(0, 7) !== ym) continue;
+    if (!(b.permanent_id in pIndex)) continue;
+    (obl[b.date] = obl[b.date] || []).push(b.permanent_id);
+  }
+  const oblKeys = Object.keys(obl);
+  for (const key of oblKeys) {
+    const d = new Date(key + "T00:00:00");
+    if (besoin(key) === 0)
+      return { err: "Jour obligatoire le " + d.toLocaleDateString("fr-FR") + " mais la boutique est fermée ce jour-là." };
+    if (obl[key].length > besoin(key))
+      return { err: "Trop de permanents obligatoires le " + d.toLocaleDateString("fr-FR") + " (besoin : " + besoin(key) + " pers.)." };
+  }
+  const restNeed = i => { const k = iso(days[i]); return Math.max(0, besoin(k) - (obl[k] ? obl[k].length : 0)); };
+  const open = [];
+  for (let i = 0; i < n; i++) if (besoin(iso(days[i])) !== 0 && restNeed(i) > 0) open.push(i);
+  const need = i => restNeed(i);
+  if (!open.length && !oblKeys.length) return { err: "Tous les jours de " + ym + " sont marqués fermés : aucune permanence à planifier." };
 
-  const blocked = new Set((cache.blocages || []).map(x => x.permanent_id + "|" + x.date));
   const elig = personnes.map(p => {
     const e = [];
     for (let i = 0; i < n; i++) {
       if (need(i) === 0) continue;
       if (!hasDispo(p.id, iso(days[i]))) continue;
-      if (blocked.has(p.id + "|" + iso(days[i]))) continue;
       const we = days[i].getDay() >= 6;
       if (p.no_we && we) continue;
       if (p.only_we && !we) continue;
@@ -786,8 +844,9 @@ function solve(ym, maxAlt) {
     }
     return e;
   });
+  const mandCount = pi => oblKeys.reduce((s, k) => s + (obl[k].includes(personnes[pi].id) ? 1 : 0), 0);
   for (let pi = 0; pi < P; pi++) {
-    if (!elig[pi].length) return { err: personnes[pi].nom + " n'a aucun jour disponible compatible avec ses contraintes." };
+    if (!elig[pi].length && !mandCount(pi)) return { err: personnes[pi].nom + " n'a aucun jour disponible compatible avec ses contraintes." };
   }
   const openSet = new Set(open);
   for (const i of open) {
@@ -795,15 +854,16 @@ function solve(ym, maxAlt) {
       return { err: "Pas assez de permanents disponibles le " + days[i].toLocaleDateString("fr-FR") + "." };
   }
 
-  const totalSlots = open.reduce((s, i) => s + need(i), 0);
+  let totalSlots = 0;
+  for (let i = 0; i < n; i++) if (besoin(iso(days[i])) !== 0) totalSlots += besoin(iso(days[i]));
   let quotaSum = 0, quotaCount = 0;
   for (let pi = 0; pi < P; pi++) {
     const q = personnes[pi].days_quota || 0;
     if (q > 0) {
       quotaCount++;
       quotaSum += q;
-      if (q > elig[pi].length)
-        return { err: personnes[pi].nom + " doit faire exactement " + q + " jour(s) mais n'a que " + elig[pi].length + " jour(s) disponible(s) compatible(s) avec ses contraintes et jours bloqués." };
+      if (q > elig[pi].length + mandCount(pi))
+        return { err: personnes[pi].nom + " doit faire exactement " + q + " jour(s) mais n'a que " + (elig[pi].length + mandCount(pi)) + " jour(s) disponible(s) ou obligatoire(s)." };
     }
   }
   if (quotaSum + (P - quotaCount) > totalSlots)
@@ -813,6 +873,15 @@ function solve(ym, maxAlt) {
   const assign = {};
   const solutions = [];
   let cap = 0;
+  function applyMandatory() {
+    load.fill(0); weLoad.fill(0);
+    for (const k of Object.keys(assign)) assign[k] = undefined;
+    for (const key of oblKeys) {
+      const d = new Date(key + "T00:00:00");
+      assign[key] = obl[key].map(pid => personnes[pIndex[pid]].nom);
+      for (const pid of obl[key]) { const pi = pIndex[pid]; load[pi]++; if (d.getDay() >= 6) weLoad[pi]++; }
+    }
+  }
 
   function combos(arr, k, start, cur, out) {
     if (cur.length === k) { out.push(cur.slice()); return; }
@@ -825,7 +894,7 @@ function solve(ym, maxAlt) {
     if (!personnes[pIdx].paired) return true;
     const nom = personnes[pIdx].nom;
     const estLa = i => hasAssign(i) && assign[iso(days[i])].includes(nom);
-    for (const i of open) {
+    for (let i = 0; i < n; i++) {
       if (!estLa(i)) continue;
       const left = i > 0 && estLa(i - 1);
       const right = i < n - 1 && estLa(i + 1);
@@ -874,12 +943,11 @@ function solve(ym, maxAlt) {
   const baseCap = Math.ceil(totalSlots / P);
   for (let slack = 0; slack <= 3; slack++) {
     cap = baseCap + slack;
-    load.fill(0); weLoad.fill(0);
-    for (const k of Object.keys(assign)) assign[k] = undefined;
+    applyMandatory();
     rec(0);
     if (solutions.length) break;
   }
-  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours bloqués, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
+  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
   return { solutions, personnes };
 }
@@ -930,6 +998,43 @@ function generate() {
   zone.querySelectorAll(".alt-btns button").forEach(b => b.onclick = () => showAlt(parseInt(b.dataset.alt, 10)));
   showAlt(0);
   showTab("resultat");
+}
+
+// ====== Suivi (admin) ======
+function renderSuivi() {
+  const zone = document.getElementById("zoneSuivi");
+  const personnes = permanentsList();
+  const moisList = Object.keys(cache.plannings).sort();
+  if (!personnes.length || !moisList.length) {
+    zone.innerHTML = "<p class='legend'>" + (!moisList.length ? "Aucun planning enregistré." : "Aucun permanent.") + "</p>";
+    return;
+  }
+  let html = "<table class='tab-suivi'><tr><th>Permanent</th>";
+  moisList.forEach(m => html += "<th>" + esc(moisLabel(m)) + "</th>");
+  html += "<th>Total</th></tr>";
+  let totJ = 0, totW = 0;
+  personnes.forEach(p => {
+    html += "<tr><td>" + esc(p.nom) + "</td>";
+    let tj = 0, tw = 0;
+    moisList.forEach(m => {
+      const contenu = cache.plannings[m];
+      const st = contenu && contenu.assign ? computeStats(contenu.assign, personnes, m) : personnes.map(() => ({ jours: 0, weekends: 0 }));
+      const i = personnes.findIndex(x => x.id === p.id);
+      const s = st[i] || { jours: 0, weekends: 0 };
+      tj += s.jours; tw += s.weekends;
+      html += "<td>" + s.jours + " (" + s.weekends + ")</td>";
+    });
+    totJ += tj; totW += tw;
+    html += "<td><b>" + tj + " (" + tw + ")</b></td></tr>";
+  });
+  html += "<tr><td><b>Total</b></td>";
+  moisList.forEach(m => {
+    const st = computeStats(cache.plannings[m].assign, personnes, m);
+    const j = st.reduce((s, x) => s + x.jours, 0), w = st.reduce((s, x) => s + x.weekends, 0);
+    html += "<td><b>" + j + " (" + w + ")</b></td>";
+  });
+  html += "<td><b>" + totJ + " (" + totW + ")</b></td></tr></table>";
+  zone.innerHTML = html;
 }
 
 // ====== Plannings persistants ======
@@ -983,7 +1088,7 @@ function renderPlanningTab() {
   if (!prev || !moisList.includes(prev)) state.planningMois = moisList.includes(state.mois) ? state.mois : moisList[moisList.length - 1];
   sel.value = state.planningMois;
   const contenu = cache.plannings[state.planningMois];
-  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+  const personnes = permanentsList();
   const editing = adm && state.planningEdit && state.planningDraft;
   const assign = editing ? state.planningDraft : contenu.assign;
   renderPlanningCal(document.getElementById("calPlanning"), daysOfMonth(state.planningMois), assign,
@@ -1084,7 +1189,7 @@ document.getElementById("btnSaveEdit").onclick = async () => {
   if (!ym || !state.planningDraft || busy) return;
   busy = true;
   try {
-    const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+    const personnes = permanentsList();
     const st = computeStats(state.planningDraft, personnes, ym);
     const contenu = {
       assign: state.planningDraft,
@@ -1107,15 +1212,16 @@ document.getElementById("btnSaveEdit").onclick = async () => {
 let comTimer = null;
 async function saveComment(value) {
   const adm = !!currentUser.admin;
-  const list = adm ? cache.users : [currentUser];
+  const prof = cache.users.find(u => u.id === ADMIN_PROFILE_ID);
+  const list = adm ? [(prof || { id: ADMIN_PROFILE_ID, nom: "Moi (admin)" }), ...permanentsList()] : [currentUser];
   const p = list[state.dispoTab] || list[0];
   if (!p) return;
   try {
     if (sb) {
-      const res = await sb.from("permanents").update({ commentaire: value }).eq("id", p.id);
+      const res = await sb.from("commentaires").upsert({ permanent_id: p.id, mois: state.mois, texte: value }, { onConflict: "permanent_id,mois" });
       if (res.error) throw new Error(res.error.message);
     }
-    p.commentaire = value;
+    cache.commentaires[p.id + "|" + state.mois] = value;
     if (!sb) saveLocal();
   } catch (err) { toast("Erreur : " + err.message, true); }
 }
