@@ -876,14 +876,11 @@ function solve(ym, maxAlt) {
   const suffElig = personnes.map(() => new Array(K + 1).fill(0));
   const suffWe = personnes.map(() => new Array(K + 1).fill(0));
   const mandSets = personnes.map((_, pi) => new Set(mandDayIdx(pi).filter(i => i >= 0)));
-  const suffPair = personnes.map(() => new Array(K + 1).fill(0));
   for (let p = 0; p < P; p++) {
     for (let k = K - 1; k >= 0; k--) {
       const i = open[k], inc = eligSet[p].has(i) ? 1 : 0;
       suffElig[p][k] = suffElig[p][k + 1] + inc;
       suffWe[p][k] = suffWe[p][k + 1] + (inc && days[i].getDay() >= 6 ? 1 : 0);
-      const pair = eligSet[p].has(i) && (eligSet[p].has(i - 1) || eligSet[p].has(i + 1) || mandSets[p].has(i - 1) || mandSets[p].has(i + 1)) ? 1 : 0;
-      suffPair[p][k] = suffPair[p][k + 1] + pair;
     }
   }
 
@@ -901,24 +898,27 @@ function solve(ym, maxAlt) {
   }
   if (quotaSum + (P - quotaCount) > totalSlots)
     return { err: "Quotas exacts impossibles : " + quotaSum + " jour(s) exigés au total (+ " + (P - quotaCount) + " minimum pour les autres) pour seulement " + totalSlots + " permanence(s) à assurer ce mois-ci." };
+  const openPos = new Array(n).fill(-1);
+  open.forEach((d, k) => { openPos[d] = k; });
+  function pairOK(p, di, k) {
+    if (!personnes[p].paired) return true;
+    const nom = personnes[p].nom;
+    for (const j of [di - 1, di + 1]) {
+      if (j < 0 || j >= n) continue;
+      const a = assign[iso(days[j])];
+      if (a && a.includes(nom)) return true;
+      if (openPos[j] > k && eligSet[p].has(j)) {
+        const b = assign[iso(days[j])];
+        if (!b || b.length < besoin(iso(days[j]))) return true;
+      }
+    }
+    return false;
+  }
   const load = new Array(P).fill(0);
   const weLoad = new Array(P).fill(0);
   const assign = {};
   const solutions = [];
   let cap = 0;
-  const anchored = new Array(P).fill(false);
-  function recomputeAnchored(p) {
-    const nom = personnes[p].nom;
-    for (let i = 0; i < n; i++) {
-      const a = assign[iso(days[i])];
-      if (a && a.includes(nom)) {
-        const l = i > 0 && assign[iso(days[i - 1])] && assign[iso(days[i - 1])].includes(nom);
-        const r = i < n - 1 && assign[iso(days[i + 1])] && assign[iso(days[i + 1])].includes(nom);
-        if (l || r) { anchored[p] = true; return; }
-      }
-    }
-    anchored[p] = false;
-  }
   function applyMandatory() {
     load.fill(0); weLoad.fill(0);
     for (const k of Object.keys(assign)) assign[k] = undefined;
@@ -927,7 +927,6 @@ function solve(ym, maxAlt) {
       assign[key] = obl[key].map(pid => personnes[pIndex[pid]].nom);
       for (const pid of obl[key]) { const pi = pIndex[pid]; load[pi]++; if (d.getDay() >= 6) weLoad[pi]++; }
     }
-    for (let p = 0; p < P; p++) if (personnes[p].paired) recomputeAnchored(p);
   }
 
   function combos(arr, k, start, cur, out) {
@@ -951,7 +950,7 @@ function solve(ym, maxAlt) {
   }
   let nodeBudget = 0, aborted = false;
   function rec(k) {
-    if (solutions.length >= maxAlt) return;
+    if (solutions.length >= collect) return;
     if (++nodeBudget > 1000000) { aborted = true; return; }
     let capSum = 0;
     for (let p = 0; p < P; p++) {
@@ -960,7 +959,6 @@ function solve(ym, maxAlt) {
       if (load[p] === 0 && fe === 0) return;
       if (personnes[p].days_quota > 0 && load[p] + fe < personnes[p].days_quota) return;
       if (personnes[p].min_we && weLoad[p] + suffWe[p][k] < 1) return;
-      if (personnes[p].paired && load[p] > 0 && !anchored[p] && suffPair[p][k] === 0) return;
     }
     if (capSum < suffNeed[k]) return;
     if (k === open.length) {
@@ -984,18 +982,41 @@ function solve(ym, maxAlt) {
     const cs = [];
     combos(cand, need(di), 0, [], cs);
     for (const c of cs) {
+      if (c.some(p => !pairOK(p, di, k))) continue;
       if (c.some(p => load[p] + 1 > cap)) continue;
       if (c.some(p => personnes[p].max_days > 0 && load[p] + 1 > personnes[p].max_days)) continue;
       if (c.some(p => personnes[p].days_quota > 0 && load[p] + 1 > personnes[p].days_quota)) continue;
       for (const p of c) { load[p]++; if (d.getDay() >= 6) weLoad[p]++; }
       assign[iso(d)] = c.map(p => personnes[p].nom);
-      for (const p of c) if (personnes[p].paired) recomputeAnchored(p);
-      rec(k + 1);
+      let doomed = false;
+      for (const j of [di - 1, di + 1]) {
+        if (j < 0 || j >= n) continue;
+        const aj = assign[iso(days[j])];
+        if (!aj) continue;
+        for (const nom of aj) {
+          const pj = personnes.findIndex(q => q.nom === nom);
+          if (pj < 0 || !personnes[pj].paired) continue;
+          const okL = j > 0 && assign[iso(days[j - 1])] && assign[iso(days[j - 1])].includes(nom);
+          const okR = j < n - 1 && assign[iso(days[j + 1])] && assign[iso(days[j + 1])].includes(nom);
+          if (okL || okR) continue;
+          let futur = false;
+          for (const jj of [j - 1, j + 1]) {
+            if (jj < 0 || jj >= n || jj === di) continue;
+            if (openPos[jj] > k && eligSet[pj].has(jj)) {
+              const b = assign[iso(days[jj])];
+              if (!b || b.length < besoin(iso(days[jj]))) { futur = true; break; }
+            }
+          }
+          if (!futur) { doomed = true; break; }
+        }
+        if (doomed) break;
+      }
+      if (!doomed) rec(k + 1);
       for (const p of c) { load[p]--; if (d.getDay() >= 6) weLoad[p]--; }
       assign[iso(d)] = undefined;
-      for (const p of c) if (personnes[p].paired) recomputeAnchored(p);
     }
   }
+  const collect = Math.max(10, maxAlt * 3);
   const baseCap = Math.ceil(totalSlots / P);
   for (let slack = 0; slack <= 3; slack++) {
     cap = baseCap + slack;
@@ -1008,7 +1029,7 @@ function solve(ym, maxAlt) {
     ? "Recherche trop volumineuse sans trouver de solution : essayez d'augmenter le nombre d'alternatives demandé, d'ajouter des disponibilités ou d'assouplir les contraintes (quotas, jours obligatoires, week-ends…)."
     : "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
-  return { solutions, personnes };
+  return { solutions: solutions.slice(0, maxAlt), personnes };
 }
 
 function makeSolverWorker() {
