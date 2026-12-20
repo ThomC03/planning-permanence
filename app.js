@@ -10,7 +10,6 @@ const ADMIN_NOM = "admin";
 const ADMIN_SALT = "planning-permanence-admin";
 const ADMIN_HASH = "bd6e8b2c58f3a9344cd65ee2f337b9358eb9707ee5c0a060785422c829460d06";
 const ADMIN_ID = "__admin__";
-const ADMIN_PROFILE_ID = "00000000-0000-0000-0000-000000000001";
 
 const sb = (typeof SUPABASE_URL !== "undefined" && SUPABASE_URL && typeof SUPABASE_ANON_KEY !== "undefined" && SUPABASE_ANON_KEY)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
@@ -85,8 +84,7 @@ function rebuildBlocageSet() {
 }
 function hasDispo(pid, date) { return dispoSet.has(pid + "|" + date); }
 function hasBlocked(pid, date) { return blocageSet.has(pid + "|" + date); }
-function isAdminProfile(p) { return p && p.id === ADMIN_PROFILE_ID; }
-function permanentsList() { return cache.users.filter(u => u.id !== ADMIN_ID && !isAdminProfile(u)); }
+function permanentsList() { return cache.users.filter(u => u.id !== ADMIN_ID); }
 function comOf(pid, mois) { return cache.commentaires[pid + "|" + mois] || ""; }
 
 // ====== Stockage ======
@@ -96,8 +94,6 @@ function loadLocal() {
     if (s) {
       cache.users = s.users || []; cache.dispos = s.dispos || []; cache.blocages = s.blocages || [];
       cache.commentaires = s.commentaires || {};
-      if (!cache.users.some(u => u.id === ADMIN_PROFILE_ID))
-        cache.users.push({ id: ADMIN_PROFILE_ID, nom: "admin", admin: false, no_we: false, only_we: false, min_we: false, paired: false, max_days: 0, days_quota: 0, commentaire: "" });
       cache.besoins = s.besoins || {}; cache.plannings = s.plannings || {};
       cache.planningDates = s.planningDates || {};
       cache.verrous = s.verrous || [];
@@ -113,7 +109,7 @@ async function loadAll() {
   try {
     if (sb) {
       const [u, d, bl, c, b, p, v] = await Promise.all([
-        sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire"),
+        sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota"),
         sb.from("dispos").select("id, permanent_id, date"),
         sb.from("blocages").select("permanent_id, date"),
         sb.from("commentaires").select("permanent_id, mois, texte"),
@@ -199,11 +195,11 @@ async function doRegister() {
     const hash = await hashPassword(p1, salt);
     const c = { no_we: false, only_we: false, min_we: false, paired: false, max_days: 0, days_quota: 0 };
     if (sb) {
-      const res = await sb.from("permanents").insert({ nom, mdp_hash: hash, salt, admin: false, ...c }).select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire").single();
+      const res = await sb.from("permanents").insert({ nom, mdp_hash: hash, salt, admin: false, ...c }).select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota").single();
       if (res.error) throw new Error(res.error.message);
       currentUser = res.data;
     } else {
-      currentUser = { id: uid(), nom, mdp_hash: hash, salt, admin: false, ...c, commentaire: "" };
+      currentUser = { id: uid(), nom, mdp_hash: hash, salt, admin: false, ...c };
       cache.users.push(currentUser);
       saveLocal();
     }
@@ -219,7 +215,7 @@ async function tryRestoreSession() {
   if (!id) return false;
   if (id === ADMIN_ID) { currentUser = { id: ADMIN_ID, nom: ADMIN_NOM, admin: true }; enterApp(); return true; }
   if (sb) {
-    const res = await sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire").eq("id", id).maybeSingle();
+    const res = await sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota").eq("id", id).maybeSingle();
     if (res.error || !res.data) return false;
     currentUser = res.data;
   } else {
@@ -278,8 +274,7 @@ function renderAll() {
   renderPlanningTab();
 }
 function renderDispoPanel(adm, days) {
-  const prof = cache.users.find(u => u.id === ADMIN_PROFILE_ID);
-  const list = adm ? [(prof || { id: ADMIN_PROFILE_ID, nom: "Moi (admin)" }), ...permanentsList()] : [currentUser];
+  const list = adm ? cache.users : [currentUser];
   const tabs = document.getElementById("dispoTabs");
   tabs.innerHTML = "";
   if (adm) {
@@ -290,7 +285,7 @@ function renderDispoPanel(adm, days) {
   }
   list.forEach((p, i) => {
     const b = document.createElement("button");
-    b.textContent = isAdminProfile(p) ? "Moi (admin)" : p.nom;
+    b.textContent = p.nom;
     if (i === state.dispoTab) b.classList.add("active");
     b.onclick = () => { state.dispoTab = i; state.dispoEdit = false; renderAll(); };
     tabs.appendChild(b);
@@ -353,7 +348,6 @@ function renderDispoPanel(adm, days) {
     document.getElementById("zoneCom").style.display = "";
     const txt = document.getElementById("txtCom");
     if (document.activeElement !== txt) txt.value = comOf(who.id, state.mois);
-    txt.readOnly = adm;
   } else {
     document.getElementById("calDispo").innerHTML = "<p class='legend'>Aucun permanent inscrit pour le moment.</p>";
     document.getElementById("zoneCom").style.display = "none";
@@ -804,11 +798,10 @@ async function updateCompte(p, fields) {
 
 // ====== Solveur ======
 function solve(ym, maxAlt) {
-  const APID = "00000000-0000-0000-0000-000000000001";
   const days = daysOfMonth(ym);
   const n = days.length;
   const besoin = k => cache.besoins[k] === undefined ? 1 : cache.besoins[k];
-  const personnes = cache.users.filter(p => p.id !== ADMIN_ID && p.id !== APID);
+  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
   const P = personnes.length;
   if (!P) return { err: "Ajoutez au moins un permanent." };
   const pIndex = {}; personnes.forEach((p, i) => pIndex[p.id] = i);
@@ -1212,8 +1205,7 @@ document.getElementById("btnSaveEdit").onclick = async () => {
 let comTimer = null;
 async function saveComment(value) {
   const adm = !!currentUser.admin;
-  const prof = cache.users.find(u => u.id === ADMIN_PROFILE_ID);
-  const list = adm ? [(prof || { id: ADMIN_PROFILE_ID, nom: "Moi (admin)" }), ...permanentsList()] : [currentUser];
+  const list = adm ? cache.users : [currentUser];
   const p = list[state.dispoTab] || list[0];
   if (!p) return;
   try {

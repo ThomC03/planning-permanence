@@ -1,7 +1,5 @@
 -- Évolutions v3 (non destructives — exécuter dans le SQL Editor, après 20261210000000) :
---  1. commentaires rattachés à un mois (permanent_id + mois)
---  2. ligne "profil admin" dans permanents pour que l'admin ait son propre
---     calendrier de disponibilités comme un permanent (non planifiable)
+--  commentaires rattachés à un mois (permanent_id + mois).
 -- Aucune donnée existante n'est modifiée ni supprimée.
 
 create table if not exists commentaires (
@@ -24,10 +22,3 @@ create policy "lecture des commentaires" on commentaires for select using (true)
 create policy "ajout des commentaires" on commentaires for insert with check (true);
 create policy "maj des commentaires" on commentaires for update using (true) with check (true);
 create policy "suppression des commentaires" on commentaires for delete using (true);
-
--- Profil admin : permet à l'admin d'avoir ses propres disponibilités.
--- Le compte de connexion "admin" reste géré en dur dans l'app (hash embarqué) ;
--- cette ligne ne sert que de conteneur pour dispos/verrous/commentaires.
-insert into permanents (id, nom, mdp_hash, salt, admin)
-values ('00000000-0000-0000-0000-000000000001', 'admin', '-', '-', false)
-on conflict (nom) do nothing;
