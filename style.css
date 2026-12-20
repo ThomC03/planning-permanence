@@ -77,10 +77,13 @@ footer { text-align: center; font-size: 12px; color: #aaa; padding: 16px 0 24px;
 .pers-tabs button:hover { border-color: var(--accent); }
 .pers-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 
-.ligne { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--bord); flex-wrap: wrap; }
-.ligne .nom { width: 140px; font-weight: 600; }
-.ligne label { font-size: 14px; display: flex; gap: 5px; align-items: center; }
-.ligne .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; margin-top: 10px; }
+.carte { background: #fff; border: 1px solid var(--bord); border-radius: 8px; padding: 12px 14px; box-shadow: var(--ombre); }
+.carte-titre { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
+.cart-contraintes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 14px; }
+.cart-contraintes label { display: flex; gap: 5px; align-items: center; }
+.carte .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.carte .com { width: 100%; font-size: 13px; color: #666; margin-top: 8px; }
 
 button.action {
   background: var(--accent); color: #fff; border: none; border-radius: 6px;
@@ -170,7 +173,7 @@ textarea { width: 100%; min-height: 70px; margin-top: 10px; }
   .cell { min-height: 44px; padding: 2px 3px; font-size: 11px; border-radius: 4px; }
   .cell .badge { font-size: 10px; padding: 0 5px; margin-top: 2px; }
   .cell .names { font-size: 10px; }
-  .ligne .nom { width: 100%; }
+  .cart-contraintes { grid-template-columns: 1fr; }
   table { font-size: 12px; }
   th, td { padding: 4px 6px; }
   nav { position: static; overflow-x: auto; flex-wrap: nowrap; }
