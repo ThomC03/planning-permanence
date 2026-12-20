@@ -54,6 +54,12 @@ function toast(text, isErr) {
   setTimeout(() => t.classList.add("show"), 10);
   setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 5000);
 }
+function showOverlay(text) {
+  const o = document.getElementById("overlay");
+  document.getElementById("overlayText").textContent = text || "Chargement…";
+  o.style.display = "flex";
+}
+function hideOverlay() { document.getElementById("overlay").style.display = "none"; }
 function showMsg(el, text, isErr) {
   el.textContent = text;
   el.className = "msg " + (isErr ? "err" : "ok");
@@ -411,6 +417,7 @@ async function resetMonth(ym) {
   if (!confirm("Réinitialiser " + moisLabel(ym) + " ?\n\nSupprime pour ce mois : disponibilités, jours obligatoires, verrous et commentaires.\nComptes et planning publié sont conservés.")) return;
   if (busy) return;
   busy = true;
+  showOverlay("Réinitialisation du mois…");
   try {
     const next = shiftMonth(ym, 1) + "-01";
     if (sb) {
@@ -431,7 +438,7 @@ async function resetMonth(ym) {
     renderAll();
     toast("Mois " + moisLabel(ym) + " réinitialisé ✔ (comptes conservés)");
   } catch (e) { toast("Erreur : " + e.message, true); }
-  finally { busy = false; }
+  finally { hideOverlay(); busy = false; }
 }
 
 // ====== Calendrier ======
@@ -747,6 +754,7 @@ function renderContraintes() {
     if (saisie.trim() !== p.nom) { toast("Nom incorrect : suppression annulée.", true); return; }
     if (busy) return;
     busy = true;
+    showOverlay("Suppression du compte…");
     try {
       if (sb) {
         // .select("id") renvoie les lignes réellement supprimées : avec RLS,
@@ -772,7 +780,7 @@ function renderContraintes() {
       renderAll();
       toast("Compte de " + p.nom + " supprimé ✔");
     } catch (e) { toast("Erreur : " + e.message, true); }
-    finally { busy = false; }
+    finally { hideOverlay(); busy = false; }
   });
   lc.querySelector("#btnLockAll").onclick = () => setLockAll(state.mois, true);
   lc.querySelector("#btnUnlockAll").onclick = () => setLockAll(state.mois, false);
@@ -797,7 +805,7 @@ async function updateCompte(p, fields) {
 }
 
 // ====== Solveur ======
-function solve(ym, maxAlt) {
+function solve(ym, maxAlt, deadline) {
   const days = daysOfMonth(ym);
   const n = days.length;
   const besoin = k => cache.besoins[k] === undefined ? 1 : cache.besoins[k];
@@ -866,6 +874,7 @@ function solve(ym, maxAlt) {
   const assign = {};
   const solutions = [];
   let cap = 0;
+  let timeUp = false;
   function applyMandatory() {
     load.fill(0); weLoad.fill(0);
     for (const k of Object.keys(assign)) assign[k] = undefined;
@@ -897,6 +906,7 @@ function solve(ym, maxAlt) {
   }
   function rec(k) {
     if (solutions.length >= maxAlt) return;
+    if (deadline && Date.now() > deadline) { timeUp = true; return; }
     if (k === open.length) {
       for (let p = 0; p < P; p++) {
         if (load[p] < 1) return;
@@ -938,15 +948,62 @@ function solve(ym, maxAlt) {
     cap = baseCap + slack;
     applyMandatory();
     rec(0);
-    if (solutions.length) break;
+    if (solutions.length || timeUp) break;
   }
-  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
+  if (!solutions.length) return { err: timeUp ? "Génération interrompue : délai dépassé avant de trouver une solution. Assouplissez les contraintes ou ajoutez des disponibilités." : "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours obligatoires, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
-  return { solutions, personnes };
+  return { solutions, personnes, partial: timeUp };
 }
 
-function generate() {
-  const res = solve(state.mois, parseInt(document.getElementById("nbAlt").value, 10) || 3);
+function makeSolverWorker() {
+  const src = `
+    let cache = null;
+    const ADMIN_ID = "__admin__";
+    ${iso.toString()}
+    ${daysOfMonth.toString()}
+    function hasDispo(pid, date) { return cache.dispos.some(d => d.permanent_id === pid && d.date === date); }
+    ${solve.toString()}
+    onmessage = e => {
+      cache = e.data.cache;
+      postMessage(solve(e.data.ym, e.data.maxAlt, e.data.deadline));
+    };
+  `;
+  return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+}
+function runSolver(payload) {
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = makeSolverWorker(); } catch (e) { return reject(e); }
+    const to = setTimeout(() => { w.terminate(); reject(new Error("timeout")); }, 20000);
+    w.onmessage = e => { clearTimeout(to); w.terminate(); resolve(e.data); };
+    w.onerror = e => { clearTimeout(to); w.terminate(); reject(new Error(e.message || "worker")); };
+    w.postMessage(payload);
+  });
+}
+async function generate() {
+  if (busy) return;
+  busy = true;
+  const btn = document.getElementById("btnGen");
+  btn.disabled = true;
+  showOverlay("Génération du planning en cours…");
+  await new Promise(r => setTimeout(r, 30));
+  let res;
+  try {
+    const payload = {
+      cache: { users: cache.users, dispos: cache.dispos, blocages: cache.blocages, besoins: cache.besoins },
+      ym: state.mois, maxAlt: parseInt(document.getElementById("nbAlt").value, 10) || 3,
+      deadline: Date.now() + 10000
+    };
+    try {
+      res = await runSolver(payload);
+    } catch (we) {
+      res = solve(state.mois, payload.maxAlt, Date.now() + 10000);
+    }
+  } finally {
+    hideOverlay();
+    btn.disabled = false;
+    busy = false;
+  }
   const zone = document.getElementById("zoneResultat");
   if (res.err) {
     zone.innerHTML = `<div class="msg err">${esc(res.err)}</div>`;
@@ -955,7 +1012,7 @@ function generate() {
   }
   lastRes = { ...res, alt: 0, mois: state.mois };
   const nbFermes = daysOfMonth(state.mois).filter(d => (cache.besoins[iso(d)] === undefined ? 1 : cache.besoins[iso(d)]) === 0).length;
-  let html = `<div class="msg ok">${res.solutions.length} solution(s), de la plus équitable à la moins.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s).` : "") + `</div>`;
+  let html = `<div class="msg ok">${res.solutions.length} solution(s), de la plus équitable à la moins.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s).` : "") + (res.partial ? ` ⚠️ génération interrompue (délai dépassé), meilleures solutions trouvées.` : "") + `</div>`;
   html += `<div class="alt-btns">` + res.solutions.map((s, i) =>
     `<button data-alt="${i}" class="${i === 0 ? "active" : ""}">Solution ${i + 1}</button>`).join("") + `</div>`;
   html += `<div class="cal" id="calRes"></div><table id="tabStats"></table>`;
@@ -1036,6 +1093,7 @@ async function savePlanning() {
   busy = true;
   const btn = document.getElementById("btnSavePlanning");
   btn.disabled = true;
+  showOverlay("Enregistrement du planning…");
   try {
     const sol = lastRes.solutions[lastRes.alt];
     const contenu = {
@@ -1054,7 +1112,7 @@ async function savePlanning() {
     showTab("planning");
     toast("Planning de " + moisLabel(lastRes.mois) + " enregistré ✔");
   } catch (e) { toast("Erreur : " + e.message, true); }
-  finally { busy = false; btn.disabled = false; }
+  finally { hideOverlay(); busy = false; btn.disabled = false; }
 }
 
 function renderPlanningTab() {
@@ -1181,6 +1239,7 @@ document.getElementById("btnSaveEdit").onclick = async () => {
   const ym = state.planningMois;
   if (!ym || !state.planningDraft || busy) return;
   busy = true;
+  showOverlay("Enregistrement des modifications…");
   try {
     const personnes = permanentsList();
     const st = computeStats(state.planningDraft, personnes, ym);
@@ -1200,7 +1259,7 @@ document.getElementById("btnSaveEdit").onclick = async () => {
     renderAll();
     toast("Planning de " + moisLabel(ym) + " modifié et enregistré ✔ (les disponibilités ne sont pas touchées).");
   } catch (e) { toast("Erreur : " + e.message, true); }
-  finally { busy = false; }
+  finally { hideOverlay(); busy = false; }
 };
 let comTimer = null;
 async function saveComment(value) {
