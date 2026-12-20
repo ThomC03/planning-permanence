@@ -109,3 +109,44 @@ for (let d = 1; d <= nbDays; d++) cache.besoins[ym + "-" + String(d).padStart(2,
 const res3 = solve(ym, 3);
 if (!res3.err || !/ferm/i.test(res3.err)) { console.error("Devrait échouer avec un message 'fermés' :", res3.err || res3.solutions.length); process.exit(1); }
 console.log("✔ Tous les jours fermés → message clair OK :", res3.err);
+
+// Restaure les besoins pour les tests suivants
+for (let d = 1; d <= nbDays; d++) {
+  const key = ym + "-" + String(d).padStart(2, "0");
+  if (d === 5) cache.besoins[key] = 0;
+  else if (d === 4 || d === 12) cache.besoins[key] = 2;
+  else cache.besoins[key] = 1;
+}
+cache.users = [u1, u2, u3];
+cache.dispos = [];
+for (let d = 1; d <= nbDays; d++) {
+  const key = ym + "-" + String(d).padStart(2, "0");
+  cache.dispos.push({ permanent_id: "u1", date: key });
+  cache.dispos.push({ permanent_id: "u2", date: key });
+  if (d >= 3 && d <= 14) cache.dispos.push({ permanent_id: "u3", date: key });
+}
+
+// Test : quota exact de jours (days_quota) respecté par le solveur
+// 3 permanents, 29 jours ouverts, 2 jours à 2 pers. → 31 slots ; quota 10/10/11 impossible en cap < 11.
+u1.days_quota = 10; u2.days_quota = 10; u3.days_quota = 11;
+const res4 = solve(ym, 3);
+if (res4.err) { console.error("ERREUR solve avec quotas:", res4.err); process.exit(1); }
+const q = res4.solutions[0].load;
+if (!(q[0] === 10 && q[1] === 10 && q[2] === 11)) { console.error("Quotas non respectés:", q); process.exit(1); }
+console.log("✔ Quota exact de jours OK — charges:", q.join("/"));
+
+// Test : quota impossible → erreur explicite
+// 31 slots à répartir, quota 20/20/20 = 60 > 31 → aucune solution
+u1.days_quota = 20; u2.days_quota = 20; u3.days_quota = 20;
+const res5 = solve(ym, 3);
+if (!res5.err) { console.error("Devrait échouer (quotas impossibles)"); process.exit(1); }
+console.log("✔ Quota impossible détecté OK :", res5.err);
+u1.days_quota = 0; u2.days_quota = 0; u3.days_quota = 0;
+
+// Test : jour bloqué pour un permanent → il n'est jamais proposé ce jour-là
+cache.blocages = [{ permanent_id: "u3", date: ym + "-10" }];
+const res6 = solve(ym, 3);
+if (res6.err) { console.error("ERREUR solve avec blocages:", res6.err); process.exit(1); }
+const toutes = res6.solutions.flatMap(s => Object.entries(s.assign).filter(([, n]) => n.includes("Chloe")).map(([d]) => d));
+if (toutes.includes(ym + "-10")) { console.error("Chloe assignée sur son jour bloqué:", ym + "-10"); process.exit(1); }
+console.log("✔ Jours bloqués respectés OK — Chloe jamais assignée le", ym + "-10");

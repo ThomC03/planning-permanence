@@ -58,6 +58,7 @@
   </nav>
   <main>
     <div class="panel" id="panel-boutique">
+      <div id="alertesBoutique"></div>
       <div class="cal" id="calBoutique"></div>
       <p class="legend">Cliquez sur un jour pour faire défiler : <b>1 personne</b> → <b>2 personnes</b> → <b>fermé</b> → 1 personne…</p>
     </div>
@@ -76,9 +77,11 @@
       <div id="listeContraintes"></div>
     </div>
     <div class="panel" id="panel-resultat">
+      <div id="alertesRes"></div>
       <div class="barre" id="zoneSave" style="display:none">
         <button class="action" id="btnSavePlanning">💾 Enregistrer ce planning</button>
         <span class="legend" id="saveHint"></span>
+        <span class="legend" id="dirtyHint"></span>
       </div>
       <div id="zoneResultat"><p class="legend">Générez le planning (bouton en haut) pour voir le résultat.</p></div>
     </div>
@@ -88,10 +91,15 @@
         <button class="secondaire" id="btnPrint">🖨️ Imprimer / Enregistrer en PDF</button>
         <button class="secondaire" id="btnRegen" style="display:none">🔄 Régénérer ce planning</button>
         <button class="secondaire warn" id="btnDelPlanning" style="display:none">🗑 Supprimer ce planning</button>
+        <button class="secondaire" id="btnEditPlanning" style="display:none">✏️ Modifier ce planning</button>
+        <button class="action" id="btnSaveEdit" style="display:none">💾 Enregistrer les modifications</button>
+        <button class="secondaire" id="btnCancelEdit" style="display:none">Annuler</button>
       </div>
       <div id="planningInfo" class="legend"></div>
       <div class="cal" id="calPlanning"></div>
+      <table id="tabPlanningStats"></table>
     </div>
+    <div class="edit-pop" id="editPop" style="display:none"></div>
   </main>
 </div>
 

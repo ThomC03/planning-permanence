@@ -59,8 +59,14 @@ footer { text-align: center; font-size: 12px; color: #aaa; padding: 16px 0 24px;
 .badge.besoin { background: #eef2f7; color: #555; margin-left: 4px; }
 .cell.weekend { background: #f2f4f7; }
 .cell.off { visibility: hidden; cursor: default; }
-.cell.dispo-off { background: #ececec; color: #999; }
-.cell.dispo-off .badge:not(.besoin) { background: #ddd; color: #777; }
+/* Dispo = blanc pur (même le week-end, pour la lisibilité) ; indispo = gris nettement plus foncé */
+.cell.dispo-on { background: #fff; }
+.cell.dispo-off { background: #e0e0e0; color: #8a8a8a; }
+.cell.dispo-off .badge:not(.besoin) { background: #cfcfcf; color: #666; }
+.cell.bloque { background: #f6e3e0; }
+.cell.bloque .badge:not(.besoin) { background: var(--ferme); color: #fff; }
+.cell.editable { cursor: copy; }
+.cell.editable:hover { border-style: dashed; }
 .cell .names { display: block; font-size: 12px; margin-top: 2px; color: var(--accent); font-weight: 600; }
 .cell.today { outline: 2px solid var(--accent); outline-offset: -2px; }
 
@@ -133,6 +139,20 @@ textarea { width: 100%; min-height: 70px; margin-top: 10px; }
 
 .verrou { display: inline-block; font-size: 13px; padding: 4px 12px; border-radius: 12px; background: #fdeeea; color: var(--ferme); font-weight: 600; }
 
+.alerte { padding: 10px 14px; border-radius: 6px; margin: 12px 0; font-size: 14px; background: #fff7e6; color: #9a6a00; border: 1px solid #f2d38a; }
+.alerte ul { margin: 6px 0 0; padding-left: 18px; }
+
+.edit-pop {
+  background: #fff; border: 1px solid var(--accent); border-radius: 8px;
+  box-shadow: var(--ombre); padding: 12px 14px; margin-top: 12px; max-width: 640px;
+}
+.edit-pop h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent-dark); }
+.edit-pop label { display: flex; gap: 6px; align-items: center; font-size: 14px; padding: 3px 0; }
+.edit-pop label.ko { color: #999; }
+.edit-pop .barre { margin-top: 10px; margin-bottom: 0; }
+
+.compteur { display: inline-block; font-size: 13px; padding: 4px 12px; border-radius: 12px; background: #eef2f7; color: #445; font-weight: 600; margin-left: 8px; }
+
 #toasts { position: fixed; top: 12px; right: 12px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
 .toast {
   background: #2f3b4c; color: #fff; padding: 10px 16px; border-radius: 8px;
@@ -157,7 +177,7 @@ textarea { width: 100%; min-height: 70px; margin-top: 10px; }
 }
 
 @media print {
-  header, nav, footer, .no-print, #toasts,
+  header, nav, footer, .no-print, #toasts, .edit-pop,
   #panel-boutique, #panel-dispos, #panel-contraintes, #panel-resultat { display: none !important; }
   body { background: #fff; }
   main { max-width: none; padding: 0; }

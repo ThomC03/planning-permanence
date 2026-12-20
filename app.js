@@ -20,9 +20,10 @@ const LS_SESSION = "planning_permanence_session";
 const DOW = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
 let currentUser = null;
-let cache = { users: [], dispos: [], besoins: {}, plannings: {}, planningDates: {}, verrous: [] };
+let cache = { users: [], dispos: [], blocages: [], besoins: {}, plannings: {}, planningDates: {}, verrous: [] };
 let dispoSet = new Set();
-let state = { mois: new Date().toISOString().slice(0, 7), dispoTab: 0, planningMois: null, dispoEdit: false };
+let blocageSet = new Set();
+let state = { mois: new Date().toISOString().slice(0, 7), dispoTab: 0, planningMois: null, dispoEdit: false, dispoBlock: false, planningEdit: false, planningDraft: null };
 let lastRes = null;
 let busy = false;
 
@@ -78,14 +79,18 @@ function shiftMonth(ym, delta) {
 function rebuildDispoSet() {
   dispoSet = new Set(cache.dispos.map(d => d.permanent_id + "|" + d.date));
 }
+function rebuildBlocageSet() {
+  blocageSet = new Set((cache.blocages || []).map(b => b.permanent_id + "|" + b.date));
+}
 function hasDispo(pid, date) { return dispoSet.has(pid + "|" + date); }
+function hasBlocked(pid, date) { return blocageSet.has(pid + "|" + date); }
 
 // ====== Stockage ======
 function loadLocal() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_DATA));
     if (s) {
-      cache.users = s.users || []; cache.dispos = s.dispos || [];
+      cache.users = s.users || []; cache.dispos = s.dispos || []; cache.blocages = s.blocages || [];
       cache.besoins = s.besoins || {}; cache.plannings = s.plannings || {};
       cache.planningDates = s.planningDates || {};
       cache.verrous = s.verrous || [];
@@ -100,17 +105,19 @@ async function loadAll() {
   spin.style.display = "";
   try {
     if (sb) {
-      const [u, d, b, p, v] = await Promise.all([
-        sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, commentaire"),
+      const [u, d, bl, b, p, v] = await Promise.all([
+        sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire"),
         sb.from("dispos").select("id, permanent_id, date"),
+        sb.from("blocages").select("permanent_id, date"),
         sb.from("besoins").select("date, valeur"),
         sb.from("plannings").select("mois, contenu, updated_at"),
         sb.from("verrous").select("permanent_id, mois")
       ]);
-      const err = u.error || d.error || b.error || p.error || v.error;
+      const err = u.error || d.error || bl.error || b.error || p.error || v.error;
       if (err) { toast("Erreur de lecture : " + err.message, true); return; }
       cache.users = u.data;
       cache.dispos = d.data;
+      cache.blocages = bl.data;
       cache.besoins = {};
       for (const r of b.data) cache.besoins[r.date] = r.valeur;
       cache.plannings = {};
@@ -121,6 +128,7 @@ async function loadAll() {
       loadLocal();
     }
     rebuildDispoSet();
+    rebuildBlocageSet();
   } finally {
     spin.style.display = "none";
   }
@@ -179,9 +187,9 @@ async function doRegister() {
     if (await findUserByName(nom)) return showMsg(msg, "Ce nom est déjà pris.", true);
     const salt = randomSalt();
     const hash = await hashPassword(p1, salt);
-    const c = { no_we: false, only_we: false, min_we: false, paired: false, max_days: 0 };
+    const c = { no_we: false, only_we: false, min_we: false, paired: false, max_days: 0, days_quota: 0 };
     if (sb) {
-      const res = await sb.from("permanents").insert({ nom, mdp_hash: hash, salt, admin: false, ...c }).select("id, nom, admin, no_we, only_we, min_we, paired, max_days, commentaire").single();
+      const res = await sb.from("permanents").insert({ nom, mdp_hash: hash, salt, admin: false, ...c }).select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire").single();
       if (res.error) throw new Error(res.error.message);
       currentUser = res.data;
     } else {
@@ -201,7 +209,7 @@ async function tryRestoreSession() {
   if (!id) return false;
   if (id === ADMIN_ID) { currentUser = { id: ADMIN_ID, nom: ADMIN_NOM, admin: true }; enterApp(); return true; }
   if (sb) {
-    const res = await sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, commentaire").eq("id", id).maybeSingle();
+    const res = await sb.from("permanents").select("id, nom, admin, no_we, only_we, min_we, paired, max_days, days_quota, commentaire").eq("id", id).maybeSingle();
     if (res.error || !res.data) return false;
     currentUser = res.data;
   } else {
@@ -248,9 +256,13 @@ function renderAll() {
   const adm = !!currentUser.admin;
   const days = daysOfMonth(state.mois);
   document.getElementById("btnMoisLabel").textContent = moisLabel(state.mois);
-  if (adm) renderCal(document.getElementById("calBoutique"), days, "boutique");
+  if (adm) {
+    renderCal(document.getElementById("calBoutique"), days, "boutique");
+    renderContraintes();
+    renderAlertes(document.getElementById("alertesBoutique"), state.mois);
+    renderAlertes(document.getElementById("alertesRes"), state.mois);
+  }
   renderDispoPanel(adm, days);
-  if (adm) renderContraintes();
   renderPlanningTab();
 }
 function renderDispoPanel(adm, days) {
@@ -302,17 +314,36 @@ function renderDispoPanel(adm, days) {
       bEdit.onclick = () => {
         if (!state.dispoEdit && !confirm("Activer le mode édition sur les disponibilités de " + who.nom + " pour " + moisLabel(state.mois) + " ?\nChaque clic sur un jour modifiera ses disponibilités.")) return;
         state.dispoEdit = !state.dispoEdit;
+        state.dispoBlock = false;
         renderAll();
       };
       verrouZone.appendChild(bEdit);
+      const bBlock = document.createElement("button");
+      bBlock.className = "secondaire";
+      bBlock.textContent = state.dispoBlock ? "🔒 Quitter le mode blocage" : "🚫 Bloquer des jours de " + who.nom;
+      bBlock.onclick = () => {
+        state.dispoBlock = !state.dispoBlock;
+        state.dispoEdit = false;
+        renderAll();
+      };
+      verrouZone.appendChild(bBlock);
       const h = document.createElement("span");
       h.className = "legend";
-      h.textContent = state.dispoEdit
-        ? "Mode édition actif : les clics modifient les disponibilités de " + who.nom + "."
-        : "Mode lecture seule (garde-fou anti-misclick) : cliquez sur « Modifier » pour éditer.";
+      h.textContent = state.dispoBlock
+        ? "Mode blocage actif : chaque clic bloque/débloque un jour pour " + who.nom + " (le générateur ne le proposera jamais ces jours-là)."
+        : state.dispoEdit
+          ? "Mode édition actif : les clics modifient les disponibilités de " + who.nom + "."
+          : "Mode lecture seule (garde-fou anti-misclick) : cliquez sur « Modifier » pour éditer.";
       verrouZone.appendChild(h);
+      const joursDispo = days.filter(d => hasDispo(who.id, iso(d)));
+      const weDispo = joursDispo.filter(d => d.getDay() >= 6).length;
+      const nbBloques = days.filter(d => hasBlocked(who.id, iso(d))).length;
+      const cpt = document.createElement("span");
+      cpt.className = "compteur";
+      cpt.textContent = "✔ " + joursDispo.length + " jour(s) dispo (dont " + weDispo + " week-end" + (weDispo > 1 ? "s" : "") + ")" + (nbBloques ? " · 🚫 " + nbBloques + " bloqué(s)" : "");
+      verrouZone.appendChild(cpt);
     }
-    renderCal(document.getElementById("calDispo"), days, "dispo", who, adm ? !state.dispoEdit : locked);
+    renderCal(document.getElementById("calDispo"), days, "dispo", who, adm ? (!state.dispoEdit && !state.dispoBlock) : locked);
     document.getElementById("zoneCom").style.display = "";
     const txt = document.getElementById("txtCom");
     if (document.activeElement !== txt) txt.value = who.commentaire || "";
@@ -413,21 +444,25 @@ function renderCal(container, days, mode, person, locked) {
       const b = cache.besoins[key] === undefined ? 1 : cache.besoins[key];
       if (b === 0) cell.classList.add("ferme");
       else if (b === 2) cell.classList.add("deux");
+      const blockMode = !!(currentUser && currentUser.admin && state.dispoBlock);
+      const blocked = hasBlocked(person.id, key);
       const dispo = hasDispo(person.id, key);
       const badge = document.createElement("span"); badge.className = "badge";
-      badge.textContent = dispo ? "Dispo" : "Indispo";
-      if (!dispo) cell.classList.add("dispo-off");
+      badge.textContent = blocked ? "Bloqué" : dispo ? "Dispo" : "Indispo";
+      if (blocked) cell.classList.add("bloque");
+      else if (dispo) cell.classList.add("dispo-on");
+      else cell.classList.add("dispo-off");
       cell.appendChild(badge);
       const bb = document.createElement("span"); bb.className = "badge besoin";
       bb.textContent = b === 0 ? "Fermé" : b === 2 ? "2 pers." : "1 pers.";
       cell.appendChild(bb);
       if (locked) { cell.style.cursor = "not-allowed"; }
-      else bindCellActivation(cell, () => toggleDispo(person, key));
+      else bindCellActivation(cell, () => blockMode ? toggleBlocage(person, key) : toggleDispo(person, key));
     }
     container.appendChild(cell);
   });
 }
-function renderPlanningCal(container, days, assign) {
+function renderPlanningCal(container, days, assign, onCellClick) {
   container.innerHTML = "";
   DOW.forEach(w => { const e = document.createElement("div"); e.className = "dow"; e.textContent = w; container.appendChild(e); });
   const first = (days[0].getDay() + 6) % 7;
@@ -451,9 +486,92 @@ function renderPlanningCal(container, days, assign) {
         nm.textContent = assign[key].join(", ");
         cell.appendChild(nm);
       }
+      if (onCellClick) {
+        cell.classList.add("editable");
+        bindCellActivation(cell, () => onCellClick(key));
+      }
     }
     container.appendChild(cell);
   });
+}
+
+// ====== Édition manuelle & statistiques ======
+function eligibleFor(p, key, d) {
+  if (!hasDispo(p.id, key)) return false;
+  if (hasBlocked(p.id, key)) return false;
+  const we = d.getDay() >= 6;
+  if (p.no_we && we) return false;
+  if (p.only_we && !we) return false;
+  return true;
+}
+function computeStats(assign, personnes, ym) {
+  const days = daysOfMonth(ym);
+  const stats = personnes.map(() => ({ jours: 0, weekends: 0 }));
+  for (const d of days) {
+    const names = (assign && assign[iso(d)]) || [];
+    const we = d.getDay() >= 6;
+    for (const n of names) {
+      const i = personnes.findIndex(p => p.nom === n);
+      if (i >= 0) { stats[i].jours++; if (we) stats[i].weekends++; }
+    }
+  }
+  return stats;
+}
+function renderStatsTable(el, personnes, stats) {
+  el.innerHTML = "<tr><th>Permanent</th><th>Jours</th><th>Quota</th><th>Week-ends</th></tr>" +
+    personnes.map((p, i) => `<tr><td>${esc(p.nom)}</td><td>${stats[i].jours}</td><td>${p.days_quota > 0 ? p.days_quota : "—"}</td><td>${stats[i].weekends}</td></tr>`).join("");
+}
+function computeAlertes(ym) {
+  const days = daysOfMonth(ym);
+  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+  const alertes = [];
+  for (const d of days) {
+    const key = iso(d);
+    const b = cache.besoins[key] === undefined ? 1 : cache.besoins[key];
+    if (b === 0) continue;
+    const elig = personnes.filter(p => eligibleFor(p, key, d));
+    if (elig.length < b) {
+      alertes.push(d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) +
+        " : besoin de " + b + " pers., seulement " + elig.length + " disponible(s)");
+    }
+  }
+  return alertes;
+}
+function renderAlertes(el, ym) {
+  const a = computeAlertes(ym);
+  if (!a.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="alerte">⚠️ <b>${a.length} jour(s) où le besoin n'est pas couvert par les disponibilités :</b><ul>` +
+    a.map(x => `<li>${esc(x)}</li>`).join("") + `</ul></div>`;
+}
+function openEditJour(dateKey, ctx) {
+  const pop = document.getElementById("editPop");
+  if (!pop) return;
+  const d = new Date(dateKey + "T00:00:00");
+  const besoin = ctx.besoins[dateKey] === undefined ? 1 : ctx.besoins[dateKey];
+  if (besoin === 0) { pop.style.display = "none"; return; }
+  const current = ctx.assign[dateKey] || [];
+  let html = `<h3>✏️ ${d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} — ${besoin} personne(s) requise(s)</h3>`;
+  html += `<p class="legend">Cochez exactement ${besoin} permanent(s) parmi celles et ceux disponibles ce jour (dispo + non bloqué + contraintes week-end) :</p>`;
+  ctx.personnes.forEach((p, i) => {
+    const ok = eligibleFor(p, dateKey, d);
+    const checked = current.includes(p.nom);
+    html += `<label class="${ok ? "" : "ko"}"><input type="checkbox" value="${i}" ${checked ? "checked" : ""} ${ok ? "" : "disabled"}> ${esc(p.nom)}${ok ? "" : " — indisponible ou bloqué ce jour"}</label>`;
+  });
+  html += `<div class="barre"><button class="action" id="editValider">Valider</button><button class="secondaire" id="editAnnuler">Annuler</button><span class="legend" id="editErr"></span></div>`;
+  pop.innerHTML = html;
+  pop.style.display = "";
+  pop.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  pop.querySelector("#editAnnuler").onclick = () => { pop.style.display = "none"; };
+  pop.querySelector("#editValider").onclick = () => {
+    const sel = Array.from(pop.querySelectorAll("input:checked")).map(inp => parseInt(inp.value, 10));
+    if (sel.length !== besoin) {
+      pop.querySelector("#editErr").textContent = "Sélectionnez exactement " + besoin + " personne(s) (" + sel.length + " cochée(s)).";
+      return;
+    }
+    ctx.assign[dateKey] = sel.map(i => ctx.personnes[i].nom);
+    pop.style.display = "none";
+    ctx.onValide();
+  };
 }
 
 async function toggleBesoin(date, valeur) {
@@ -501,6 +619,33 @@ async function toggleDispo(person, date) {
   finally { busy = false; }
 }
 
+async function toggleBlocage(person, date) {
+  if (busy) return;
+  busy = true;
+  try {
+    const has = hasBlocked(person.id, date);
+    if (sb) {
+      if (has) {
+        const res = await sb.from("blocages").delete().eq("permanent_id", person.id).eq("date", date);
+        if (res.error) throw new Error(res.error.message);
+      } else {
+        const res = await sb.from("blocages").upsert({ permanent_id: person.id, date }, { onConflict: "permanent_id,date" });
+        if (res.error) throw new Error(res.error.message);
+      }
+    }
+    if (has) {
+      cache.blocages = cache.blocages.filter(x => !(x.permanent_id === person.id && x.date === date));
+      blocageSet.delete(person.id + "|" + date);
+    } else {
+      cache.blocages.push({ permanent_id: person.id, date });
+      blocageSet.add(person.id + "|" + date);
+    }
+    if (!sb) saveLocal();
+    renderAll();
+  } catch (e) { toast("Erreur : " + e.message, true); }
+  finally { busy = false; }
+}
+
 // ====== Contraintes & administration des comptes ======
 function renderContraintes() {
   const lc = document.getElementById("listeContraintes");
@@ -520,6 +665,7 @@ function renderContraintes() {
       <label><input type="checkbox" ${p.min_we ? "checked" : ""} data-i="${i}" data-k="min_we"> Au moins 1 week-end</label>
       <label><input type="checkbox" ${p.paired ? "checked" : ""} data-i="${i}" data-k="paired"> 2 jours consécutifs</label>
       <label>Max/mois <input type="number" min="0" max="31" value="${p.max_days || 0}" data-i="${i}" data-k="max_days" style="width:50px"> j.</label>
+      <label>Jours à faire (exact) <input type="number" min="0" max="31" value="${p.days_quota || 0}" data-i="${i}" data-k="days_quota" style="width:50px"> j. <span class="legend">(0 = aucun)</span></label>
       <span class="btns">
         <button class="secondaire" data-rename="${i}">✏️ Renommer</button>
         <button class="secondaire" data-pass="${i}">🔑 Mot de passe</button>
@@ -537,7 +683,7 @@ function renderContraintes() {
   lc.querySelectorAll("input").forEach(inp => inp.onchange = () => {
     const p = cache.users[inp.dataset.i];
     const k = inp.dataset.k;
-    const val = k === "max_days" ? (parseInt(inp.value, 10) || 0) : inp.checked;
+    const val = (k === "max_days" || k === "days_quota") ? (parseInt(inp.value, 10) || 0) : inp.checked;
     saveContrainte(p, k, val);
   });
   lc.querySelectorAll("[data-rename]").forEach(b => b.onclick = async () => {
@@ -578,11 +724,14 @@ function renderContraintes() {
         }
         await sb.from("dispos").delete().eq("permanent_id", p.id);
         await sb.from("verrous").delete().eq("permanent_id", p.id);
+        await sb.from("blocages").delete().eq("permanent_id", p.id);
       }
       cache.users = cache.users.filter(x => x.id !== p.id);
       cache.dispos = cache.dispos.filter(x => x.permanent_id !== p.id);
+      cache.blocages = cache.blocages.filter(x => x.permanent_id !== p.id);
       cache.verrous = cache.verrous.filter(x => x.permanent_id !== p.id);
       rebuildDispoSet();
+      rebuildBlocageSet();
       if (!sb) saveLocal();
       state.dispoTab = 0;
       state.dispoEdit = false;
@@ -625,11 +774,13 @@ function solve(ym, maxAlt) {
   if (!P) return { err: "Ajoutez au moins un permanent." };
   if (!open.length) return { err: "Tous les jours de " + ym + " sont marqués fermés : aucune permanence à planifier." };
 
+  const blocked = new Set((cache.blocages || []).map(x => x.permanent_id + "|" + x.date));
   const elig = personnes.map(p => {
     const e = [];
     for (let i = 0; i < n; i++) {
       if (need(i) === 0) continue;
       if (!hasDispo(p.id, iso(days[i]))) continue;
+      if (blocked.has(p.id + "|" + iso(days[i]))) continue;
       const we = days[i].getDay() >= 6;
       if (p.no_we && we) continue;
       if (p.only_we && !we) continue;
@@ -647,6 +798,18 @@ function solve(ym, maxAlt) {
   }
 
   const totalSlots = open.reduce((s, i) => s + need(i), 0);
+  let quotaSum = 0, quotaCount = 0;
+  for (let pi = 0; pi < P; pi++) {
+    const q = personnes[pi].days_quota || 0;
+    if (q > 0) {
+      quotaCount++;
+      quotaSum += q;
+      if (q > elig[pi].length)
+        return { err: personnes[pi].nom + " doit faire exactement " + q + " jour(s) mais n'a que " + elig[pi].length + " jour(s) disponible(s) compatible(s) avec ses contraintes et jours bloqués." };
+    }
+  }
+  if (quotaSum + (P - quotaCount) > totalSlots)
+    return { err: "Quotas exacts impossibles : " + quotaSum + " jour(s) exigés au total (+ " + (P - quotaCount) + " minimum pour les autres) pour seulement " + totalSlots + " permanence(s) à assurer ce mois-ci." };
   const load = new Array(P).fill(0);
   const weLoad = new Array(P).fill(0);
   const assign = {};
@@ -679,6 +842,7 @@ function solve(ym, maxAlt) {
         if (load[p] < 1) return;
         if (personnes[p].min_we && weLoad[p] < 1) return;
         if (personnes[p].max_days > 0 && load[p] > personnes[p].max_days) return;
+        if (personnes[p].days_quota > 0 && load[p] !== personnes[p].days_quota) return;
         if (!checkPaired(p)) return;
       }
       const spread = Math.max(...load) - Math.min(...load);
@@ -696,6 +860,7 @@ function solve(ym, maxAlt) {
     for (const c of cs) {
       if (c.some(p => load[p] + 1 > cap)) continue;
       if (c.some(p => personnes[p].max_days > 0 && load[p] + 1 > personnes[p].max_days)) continue;
+      if (c.some(p => personnes[p].days_quota > 0 && load[p] + 1 > personnes[p].days_quota)) continue;
       for (const p of c) { load[p]++; if (d.getDay() >= 6) weLoad[p]++; }
       assign[iso(d)] = c.map(p => personnes[p].nom);
       let ok = true;
@@ -716,7 +881,7 @@ function solve(ym, maxAlt) {
     rec(0);
     if (solutions.length) break;
   }
-  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles. Assouplissez une contrainte ou ajoutez des disponibilités." };
+  if (!solutions.length) return { err: "Aucune solution : les contraintes sont incompatibles (vérifiez les quotas exacts « jours à faire », les jours bloqués, max/mois, week-ends…). Assouplissez une contrainte ou ajoutez des disponibilités." };
   solutions.sort((a, b) => a.score - b.score);
   return { solutions, personnes };
 }
@@ -740,11 +905,28 @@ function generate() {
   document.getElementById("saveHint").textContent = cache.plannings[state.mois]
     ? "Un planning est déjà enregistré pour ce mois : l'enregistrement le remplacera."
     : "";
+  const adm = !!currentUser.admin;
   const showAlt = i => {
     lastRes.alt = i;
-    renderPlanningCal(document.getElementById("calRes"), daysOfMonth(state.mois), res.solutions[i].assign);
-    document.getElementById("tabStats").innerHTML = "<tr><th>Permanent</th><th>Jours</th><th>Week-ends</th></tr>" +
-      res.personnes.map((p, pi) => `<tr><td>${esc(p.nom)}</td><td>${res.solutions[i].load[pi]}</td><td>${res.solutions[i].weLoad[pi]}</td></tr>`).join("");
+    lastRes.dirty = false;
+    const sol = res.solutions[i];
+    const render = () => {
+      renderPlanningCal(document.getElementById("calRes"), daysOfMonth(state.mois), sol.assign,
+        adm ? key => openEditJour(key, {
+          assign: sol.assign, personnes: res.personnes, besoins: cache.besoins,
+          onValide: () => {
+            const st = computeStats(sol.assign, res.personnes, state.mois);
+            sol.load = st.map(s => s.jours);
+            sol.weLoad = st.map(s => s.weekends);
+            lastRes.dirty = true;
+            render();
+          }
+        }) : null);
+      renderStatsTable(document.getElementById("tabStats"), res.personnes, computeStats(sol.assign, res.personnes, state.mois));
+      const dh = document.getElementById("dirtyHint");
+      if (dh) dh.textContent = lastRes.dirty ? "✏️ Planning retouché manuellement (cliquez sur un jour pour changer le permanent)." : "";
+    };
+    render();
     zone.querySelectorAll(".alt-btns button").forEach((b, bi) => b.classList.toggle("active", bi === i));
   };
   zone.querySelectorAll(".alt-btns button").forEach(b => b.onclick = () => showAlt(parseInt(b.dataset.alt, 10)));
@@ -784,7 +966,10 @@ function renderPlanningTab() {
   const moisList = Object.keys(cache.plannings).sort();
   const prev = state.planningMois;
   sel.innerHTML = "";
-  document.getElementById("btnDelPlanning").style.display = "none";
+  const adm = !!(currentUser && currentUser.admin);
+  const hide = ["btnDelPlanning", "btnEditPlanning", "btnSaveEdit", "btnCancelEdit"];
+  hide.forEach(id => { document.getElementById(id).style.display = "none"; });
+  document.getElementById("tabPlanningStats").innerHTML = "";
   if (!moisList.length) {
     sel.innerHTML = "<option value=''>—</option>";
     document.getElementById("calPlanning").innerHTML = "";
@@ -800,12 +985,28 @@ function renderPlanningTab() {
   if (!prev || !moisList.includes(prev)) state.planningMois = moisList.includes(state.mois) ? state.mois : moisList[moisList.length - 1];
   sel.value = state.planningMois;
   const contenu = cache.plannings[state.planningMois];
-  renderPlanningCal(document.getElementById("calPlanning"), daysOfMonth(state.planningMois), contenu.assign);
+  const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+  const editing = adm && state.planningEdit && state.planningDraft;
+  const assign = editing ? state.planningDraft : contenu.assign;
+  renderPlanningCal(document.getElementById("calPlanning"), daysOfMonth(state.planningMois), assign,
+    editing ? key => openEditJour(key, {
+      assign: state.planningDraft, personnes, besoins: cache.besoins,
+      onValide: () => renderPlanningTab()
+    }) : null);
+  renderStatsTable(document.getElementById("tabPlanningStats"), personnes, computeStats(assign, personnes, state.planningMois));
   const pub = cache.planningDates[state.planningMois];
   document.getElementById("planningInfo").textContent =
-    "Planning officiel de " + moisLabel(state.planningMois) + " — lecture seule." +
-    (pub ? " Publié le " + new Date(pub).toLocaleString("fr-FR") + "." : "");
-  document.getElementById("btnDelPlanning").style.display = currentUser && currentUser.admin ? "" : "none";
+    "Planning officiel de " + moisLabel(state.planningMois) + (editing ? " — ✏️ mode édition (cliquez sur un jour pour changer le permanent)" : " — lecture seule") +
+    (pub ? " · publié le " + new Date(pub).toLocaleString("fr-FR") : "") +
+    (editing ? " · les disponibilités ne sont pas modifiées" : "") + ".";
+  if (adm && !editing) {
+    document.getElementById("btnDelPlanning").style.display = "";
+    document.getElementById("btnEditPlanning").style.display = "";
+  }
+  if (editing) {
+    document.getElementById("btnSaveEdit").style.display = "";
+    document.getElementById("btnCancelEdit").style.display = "";
+  }
 }
 
 // ====== Impression / PDF (via le navigateur, zéro dépendance) ======
@@ -817,7 +1018,7 @@ function printPlanning() {
 
 // ====== Événements ======
 document.querySelectorAll("#navTabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
-function setMois(ym) { state.mois = ym; state.dispoEdit = false; document.getElementById("mois").value = ym; renderAll(); }
+function setMois(ym) { state.mois = ym; state.dispoEdit = false; state.dispoBlock = false; document.getElementById("mois").value = ym; renderAll(); }
 document.getElementById("btnMoisPrev").onclick = () => setMois(shiftMonth(state.mois, -1));
 document.getElementById("btnMoisNext").onclick = () => setMois(shiftMonth(state.mois, 1));
 document.getElementById("btnMoisToday").onclick = () => setMois(new Date().toISOString().slice(0, 7));
@@ -866,7 +1067,45 @@ document.getElementById("btnRegen").onclick = () => {
 };
 document.getElementById("selPlanning").onchange = e => {
   state.planningMois = e.target.value;
+  state.planningEdit = false;
+  state.planningDraft = null;
   renderPlanningTab();
+};
+document.getElementById("btnEditPlanning").onclick = () => {
+  if (!state.planningMois || !cache.plannings[state.planningMois]) return;
+  state.planningDraft = JSON.parse(JSON.stringify(cache.plannings[state.planningMois].assign));
+  state.planningEdit = true;
+  renderPlanningTab();
+};
+document.getElementById("btnCancelEdit").onclick = () => {
+  state.planningEdit = false;
+  state.planningDraft = null;
+  renderPlanningTab();
+};
+document.getElementById("btnSaveEdit").onclick = async () => {
+  const ym = state.planningMois;
+  if (!ym || !state.planningDraft || busy) return;
+  busy = true;
+  try {
+    const personnes = cache.users.filter(p => p.id !== ADMIN_ID);
+    const st = computeStats(state.planningDraft, personnes, ym);
+    const contenu = {
+      assign: state.planningDraft,
+      suivi: personnes.map((p, i) => ({ nom: p.nom, jours: st[i].jours, weekends: st[i].weekends }))
+    };
+    if (sb) {
+      const res = await sb.from("plannings").upsert({ mois: ym, contenu }, { onConflict: "mois" });
+      if (res.error) throw new Error(res.error.message);
+    }
+    cache.plannings[ym] = contenu;
+    cache.planningDates[ym] = new Date().toISOString();
+    if (!sb) saveLocal();
+    state.planningEdit = false;
+    state.planningDraft = null;
+    renderAll();
+    toast("Planning de " + moisLabel(ym) + " modifié et enregistré ✔ (les disponibilités ne sont pas touchées).");
+  } catch (e) { toast("Erreur : " + e.message, true); }
+  finally { busy = false; }
 };
 let comTimer = null;
 async function saveComment(value) {
