@@ -286,8 +286,8 @@ function renderDispoPanel(adm, days) {
   const verrouZone = document.getElementById("zoneVerrou");
   verrouZone.innerHTML = "";
   document.getElementById("dispoIntro").innerHTML = adm
-    ? '<p class="legend">Disponibilités de <b>' + esc(who ? who.nom : "") + '</b> pour ' + esc(moisLabel(state.mois)) + '.</p>'
-    : '<p class="legend">Cliquez sur vos jours <b>disponibles</b> pour ' + esc(moisLabel(state.mois)) + ' (par défaut : aucun). Un second clic annule.</p>';
+    ? '<p class="legend">Disponibilités de <b>' + esc(who ? who.nom : "") + '</b> — ' + esc(moisLabel(state.mois)) + '.</p>'
+    : '<p class="legend">Vos jours disponibles — ' + esc(moisLabel(state.mois)) + ' : cliquez pour cocher / décocher.</p>';
   if (who) {
     const locked = isLocked(who.id, state.mois);
     if (!adm) {
@@ -299,13 +299,9 @@ function renderDispoPanel(adm, days) {
       } else {
         const b = document.createElement("button");
         b.className = "secondaire";
-        b.textContent = "🔒 Verrouiller mes disponibilités de " + moisLabel(state.mois);
+        b.textContent = "🔒 Verrouiller " + moisLabel(state.mois);
         b.onclick = () => lockMonth(currentUser.id, state.mois);
         verrouZone.appendChild(b);
-        const h = document.createElement("span");
-        h.className = "legend";
-        h.textContent = "Une fois verrouillé, vous ne pourrez plus modifier ce mois.";
-        verrouZone.appendChild(h);
       }
     } else {
       const bEdit = document.createElement("button");
@@ -329,11 +325,8 @@ function renderDispoPanel(adm, days) {
       verrouZone.appendChild(bBlock);
       const h = document.createElement("span");
       h.className = "legend";
-      h.textContent = state.dispoBlock
-        ? "Mode blocage actif : chaque clic bloque/débloque un jour pour " + who.nom + " (le générateur ne le proposera jamais ces jours-là)."
-        : state.dispoEdit
-          ? "Mode édition actif : les clics modifient les disponibilités de " + who.nom + "."
-          : "Mode lecture seule (garde-fou anti-misclick) : cliquez sur « Modifier » pour éditer.";
+      h.textContent = state.dispoBlock ? "Mode blocage : clic = bloquer / débloquer."
+        : state.dispoEdit ? "Mode édition : clic = modifier les dispos." : "";
       verrouZone.appendChild(h);
       const joursDispo = days.filter(d => hasDispo(who.id, iso(d)));
       const weDispo = joursDispo.filter(d => d.getDay() >= 6).length;
@@ -551,11 +544,11 @@ function openEditJour(dateKey, ctx) {
   if (besoin === 0) { pop.style.display = "none"; return; }
   const current = ctx.assign[dateKey] || [];
   let html = `<h3>✏️ ${d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} — ${besoin} personne(s) requise(s)</h3>`;
-  html += `<p class="legend">Cochez exactement ${besoin} permanent(s) parmi celles et ceux disponibles ce jour (dispo + non bloqué + contraintes week-end) :</p>`;
+  html += `<p class="legend">Cochez ${besoin} permanent(s) disponible(s) :</p>`;
   ctx.personnes.forEach((p, i) => {
     const ok = eligibleFor(p, dateKey, d);
     const checked = current.includes(p.nom);
-    html += `<label class="${ok ? "" : "ko"}"><input type="checkbox" value="${i}" ${checked ? "checked" : ""} ${ok ? "" : "disabled"}> ${esc(p.nom)}${ok ? "" : " — indisponible ou bloqué ce jour"}</label>`;
+    html += `<label class="${ok ? "" : "ko"}"><input type="checkbox" value="${i}" ${checked ? "checked" : ""} ${ok ? "" : "disabled"}> ${esc(p.nom)}${ok ? "" : " — indispo"}</label>`;
   });
   html += `<div class="barre"><button class="action" id="editValider">Valider</button><button class="secondaire" id="editAnnuler">Annuler</button><span class="legend" id="editErr"></span></div>`;
   pop.innerHTML = html;
@@ -654,32 +647,37 @@ function renderContraintes() {
   barre.className = "barre";
   barre.innerHTML = `<button class="secondaire" id="btnLockAll">🔒 Tout verrouiller (${esc(moisLabel(state.mois))})</button>
     <button class="secondaire" id="btnUnlockAll">🔓 Tout déverrouiller (${esc(moisLabel(state.mois))})</button>
-    <span class="legend">${cache.users.filter(u => isLocked(u.id, state.mois)).length}/${cache.users.length} permanent(s) verrouillé(s) pour ${esc(moisLabel(state.mois))}.</span>`;
+    <span class="legend">${cache.users.filter(u => isLocked(u.id, state.mois)).length}/${cache.users.length} verrouillé(s).</span>`;
   lc.appendChild(barre);
+  const grid = document.createElement("div");
+  grid.className = "cartes";
   cache.users.forEach((p, i) => {
-    const row = document.createElement("div"); row.className = "ligne";
-    row.innerHTML = `<span class="nom">${esc(p.nom)}</span>
-      <span class="legend">${isLocked(p.id, state.mois) ? "🔒 verrouillé" : "🔓 ouvert"}</span>
+    const card = document.createElement("div"); card.className = "carte";
+    card.innerHTML = `<div class="carte-titre"><span>${esc(p.nom)}</span>
+      <span class="legend">${isLocked(p.id, state.mois) ? "🔒" : "🔓"}</span></div>
+      <div class="cart-contraintes">
       <label><input type="checkbox" ${p.no_we ? "checked" : ""} data-i="${i}" data-k="no_we"> Pas de week-end</label>
       <label><input type="checkbox" ${p.only_we ? "checked" : ""} data-i="${i}" data-k="only_we"> Uniquement week-end</label>
       <label><input type="checkbox" ${p.min_we ? "checked" : ""} data-i="${i}" data-k="min_we"> Au moins 1 week-end</label>
       <label><input type="checkbox" ${p.paired ? "checked" : ""} data-i="${i}" data-k="paired"> 2 jours consécutifs</label>
       <label>Max/mois <input type="number" min="0" max="31" value="${p.max_days || 0}" data-i="${i}" data-k="max_days" style="width:50px"> j.</label>
-      <label>Jours à faire (exact) <input type="number" min="0" max="31" value="${p.days_quota || 0}" data-i="${i}" data-k="days_quota" style="width:50px"> j. <span class="legend">(0 = aucun)</span></label>
-      <span class="btns">
+      <label>Quota exact <input type="number" min="0" max="31" value="${p.days_quota || 0}" data-i="${i}" data-k="days_quota" style="width:50px"> j.</label>
+      </div>
+      <div class="btns">
         <button class="secondaire" data-rename="${i}">✏️ Renommer</button>
         <button class="secondaire" data-pass="${i}">🔑 Mot de passe</button>
-        <button class="secondaire" data-lock="${i}">${isLocked(p.id, state.mois) ? "🔓 Déverrouiller" : "🔒 Verrouiller"}</button>
-        <button class="secondaire warn" data-del="${i}">🗑 Supprimer</button>
-      </span>`;
+        <button class="secondaire" data-lock="${i}">${isLocked(p.id, state.mois) ? "🔓" : "🔒"}</button>
+        <button class="secondaire warn" data-del="${i}">🗑</button>
+      </div>`;
     if (p.commentaire) {
       const c = document.createElement("div");
-      c.style.cssText = "width:100%;font-size:13px;color:#666";
-      c.textContent = "Commentaire : " + p.commentaire;
-      row.appendChild(c);
+      c.className = "com";
+      c.textContent = "💬 " + p.commentaire;
+      card.appendChild(c);
     }
-    lc.appendChild(row);
+    grid.appendChild(card);
   });
+  lc.appendChild(grid);
   lc.querySelectorAll("input").forEach(inp => inp.onchange = () => {
     const p = cache.users[inp.dataset.i];
     const k = inp.dataset.k;
@@ -896,7 +894,7 @@ function generate() {
   }
   lastRes = { ...res, alt: 0, mois: state.mois };
   const nbFermes = daysOfMonth(state.mois).filter(d => (cache.besoins[iso(d)] === undefined ? 1 : cache.besoins[iso(d)]) === 0).length;
-  let html = `<div class="msg ok">${res.solutions.length} solution(s) trouvée(s), triées de la plus équitable à la moins équitable.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s) : aucune permanence ces jours-là.` : "") + `</div>`;
+  let html = `<div class="msg ok">${res.solutions.length} solution(s), de la plus équitable à la moins.` + (nbFermes ? ` ${nbFermes} jour(s) fermé(s).` : "") + `</div>`;
   html += `<div class="alt-btns">` + res.solutions.map((s, i) =>
     `<button data-alt="${i}" class="${i === 0 ? "active" : ""}">Solution ${i + 1}</button>`).join("") + `</div>`;
   html += `<div class="cal" id="calRes"></div><table id="tabStats"></table>`;
@@ -924,7 +922,7 @@ function generate() {
         }) : null);
       renderStatsTable(document.getElementById("tabStats"), res.personnes, computeStats(sol.assign, res.personnes, state.mois));
       const dh = document.getElementById("dirtyHint");
-      if (dh) dh.textContent = lastRes.dirty ? "✏️ Planning retouché manuellement (cliquez sur un jour pour changer le permanent)." : "";
+      if (dh) dh.textContent = lastRes.dirty ? "✏️ Retouché manuellement (clic sur un jour)." : "";
     };
     render();
     zone.querySelectorAll(".alt-btns button").forEach((b, bi) => b.classList.toggle("active", bi === i));
@@ -993,12 +991,11 @@ function renderPlanningTab() {
       assign: state.planningDraft, personnes, besoins: cache.besoins,
       onValide: () => renderPlanningTab()
     }) : null);
-  renderStatsTable(document.getElementById("tabPlanningStats"), personnes, computeStats(assign, personnes, state.planningMois));
+  if (adm) renderStatsTable(document.getElementById("tabPlanningStats"), personnes, computeStats(assign, personnes, state.planningMois));
   const pub = cache.planningDates[state.planningMois];
   document.getElementById("planningInfo").textContent =
-    "Planning officiel de " + moisLabel(state.planningMois) + (editing ? " — ✏️ mode édition (cliquez sur un jour pour changer le permanent)" : " — lecture seule") +
-    (pub ? " · publié le " + new Date(pub).toLocaleString("fr-FR") : "") +
-    (editing ? " · les disponibilités ne sont pas modifiées" : "") + ".";
+    "Planning de " + moisLabel(state.planningMois) + (editing ? " — ✏️ mode édition" : "") +
+    (pub ? " · publié le " + new Date(pub).toLocaleString("fr-FR") : "") + ".";
   if (adm && !editing) {
     document.getElementById("btnDelPlanning").style.display = "";
     document.getElementById("btnEditPlanning").style.display = "";

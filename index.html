@@ -41,7 +41,7 @@
     <h2>Créer mon identifiant</h2>
     <div id="registerMsg" class="msg"></div>
     <div class="champ"><label>Nom (unique, gardez-le)</label><input type="text" id="regName"></div>
-    <div class="champ"><label>Mot de passe (2 chiffres, ex. 47)</label><input type="password" id="regPass" inputmode="numeric" maxlength="2" pattern="[0-9]{2}"></div>
+    <div class="champ"><label>Mot de passe (2 chiffres)</label><input type="password" id="regPass" inputmode="numeric" maxlength="2" pattern="[0-9]{2}"></div>
     <div class="champ"><label>Confirmer le mot de passe</label><input type="password" id="regPass2" inputmode="numeric" maxlength="2" pattern="[0-9]{2}"></div>
     <button class="action" id="btnRegister">Créer mon compte</button>
     <p class="hint"><a href="#" id="lnkLogin">← Retour à la connexion</a></p>
@@ -60,7 +60,7 @@
     <div class="panel" id="panel-boutique">
       <div id="alertesBoutique"></div>
       <div class="cal" id="calBoutique"></div>
-      <p class="legend">Cliquez sur un jour pour faire défiler : <b>1 personne</b> → <b>2 personnes</b> → <b>fermé</b> → 1 personne…</p>
+      <p class="legend">Clic sur un jour : 1 pers. → 2 pers. → fermé.</p>
     </div>
     <div class="panel active" id="panel-dispos">
       <div id="dispoIntro"></div>
@@ -68,12 +68,12 @@
       <div class="pers-tabs" id="dispoTabs"></div>
       <div class="cal" id="calDispo"></div>
       <div class="commentaire" id="zoneCom" style="display:none">
-        <label>Commentaire (visible par l'administrateur) :</label>
-        <textarea id="txtCom" placeholder="Précisions, contraintes particulières…"></textarea>
+        <label>Commentaire :</label>
+        <textarea id="txtCom" placeholder="Précisions…"></textarea>
       </div>
     </div>
     <div class="panel" id="panel-contraintes">
-      <p class="legend">Contraintes prises en compte par le générateur, et administration des comptes.</p>
+      <p class="legend">Règles du générateur et comptes.</p>
       <div id="listeContraintes"></div>
     </div>
     <div class="panel" id="panel-resultat">
@@ -83,7 +83,7 @@
         <span class="legend" id="saveHint"></span>
         <span class="legend" id="dirtyHint"></span>
       </div>
-      <div id="zoneResultat"><p class="legend">Générez le planning (bouton en haut) pour voir le résultat.</p></div>
+      <div id="zoneResultat"><p class="legend">Bouton « Générer le planning » en haut.</p></div>
     </div>
     <div class="panel" id="panel-planning">
       <div class="barre no-print">
