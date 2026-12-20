@@ -14,11 +14,12 @@ Outil web statique (HTML + CSS + JS, zéro build) pour établir le planning de p
 
 ## Workflow
 
-1. **Admin** — onglet « Boutique » : cliquez sur un jour pour faire défiler `1 personne → 2 personnes → fermé → 1 personne…`.
-2. **Chaque permanent** — onglet « Disponibilités » : il ne voit que son propre calendrier (les choix de l'admin y sont affichés : 1 pers. / 2 pers. / Fermé) et peut verrouiller son mois quand il est sûr de lui.
-3. **Admin** — « Générer le planning » (en haut) : le solveur respecte les jours fermés, les contraintes de chacun (week-ends, jours consécutifs, max/mois) et propose plusieurs alternatives triées par équité. L'admin choisit la solution et l'enregistre (« Enregistrer ce planning »).
-4. **Admin** — onglet « Contraintes » : administrer les comptes (renommer, mot de passe, verrouiller/déverrouiller, tout verrouiller d'un coup, supprimer un compte en tapant son nom) et **verrouiller toutes les disponibilités du mois** avant diffusion.
-5. **Tous** — onglet « Planning » : le planning publié (lecture seule, avec date de publication), impression / export PDF via le navigateur (« Imprimer / Enregistrer en PDF », aucune librairie externe).
+1. **Admin** — onglet « Boutique » : cliquez sur un jour pour faire défiler `1 personne → 2 personnes → fermé → 1 personne…`. Un bandeau ⚠️ signale les jours où le besoin n'est pas couvert par les disponibilités.
+2. **Chaque permanent** — onglet « Disponibilités » : il ne voit que son propre calendrier (les choix de l'admin y sont affichés : 1 pers. / 2 pers. / Fermé) et peut verrouiller son mois quand il est sûr de lui. **Lisibilité** : un jour dispo est blanc (même le samedi), un jour indispo est gris foncé. Un compteur indique en temps réel les jours cochés (dont week-ends).
+3. **Admin** — onglet « Disponibilités » : en plus du mode édition, le mode « 🚫 Bloquer des jours » permet d'interdire des dates précises à un permanent (le générateur ne le proposera jamais ces jours-là).
+4. **Admin** — « Générer le planning » (en haut) : le solveur respecte les jours fermés, les jours bloqués, les contraintes de chacun (week-ends, jours consécutifs, max/mois, **quota exact de jours à faire dans le mois**) et propose plusieurs alternatives triées par équité. L'admin peut **retoucher manuellement** la solution (cliquer sur un jour → choisir parmi les permanents disponibles) avec un récap jours/quota/week-ends mis à jour en temps réel, puis enregistre (« Enregistrer ce planning »).
+5. **Admin** — onglet « Contraintes » : administrer les comptes (renommer, mot de passe, verrouiller/déverrouiller, tout verrouiller d'un coup, supprimer un compte en tapant son nom), régler le **quota exact de jours** et le max/mois de chacun, et **verrouiller toutes les disponibilités du mois** avant diffusion.
+6. **Tous** — onglet « Planning » : le planning publié (avec date de publication et récap jours/week-ends par permanent), impression / export PDF via le navigateur (« Imprimer / Enregistrer en PDF », aucune librairie externe). **Admin** : « ✏️ Modifier ce planning » permet de retoucher le planning publié (mêmes règles que ci-dessus) et « Enregistrer les modifications » — **seule la table `plannings` est modifiée, jamais les disponibilités (`dispos`)**.
 
 Navigation dans les calendriers : flèches `‹ ›` autour du mois, bouton « Aujourd'hui », clic sur le libellé du mois pour choisir un mois précis. Les cellules sont utilisables au clavier (Entrée/Espace).
 
@@ -37,6 +38,7 @@ Site 100 % statique, servi tel quel (plusieurs fichiers, aucun build) :
   1. `supabase/migrations/20261118000000_policies.sql`
   2. `supabase/migrations/20261201000000_hardening.sql` (idempotent : recrée toutes les policies RLS, **dont les policies DELETE indispensables aux boutons « Supprimer »**, et interdit la création/modification d'un compte `admin`)
   3. `supabase/migrations/20261202000000_dispos_defaults.sql` (remet les valeurs par défaut sur `dispos.creneau` / `dispo` / `commentaire`, au cas où la base aurait été créée sans)
+  4. `supabase/migrations/20261210000000_evolutions.sql` (**non destructive** : ajoute `permanents.days_quota` et la table `blocages` + ses policies RLS ; aucune donnée existante n'est modifiée ni supprimée)
 
 ⚠️ Sans policy DELETE, un `DELETE` est silencieusement ignoré par RLS (0 ligne supprimée, aucune erreur) : c'est le symptôme « le compte supprimé réapparaît ». L'app détecte désormais ce cas (`.delete().select()` + contrôle du nombre de lignes) et affiche un message explicite.
 
